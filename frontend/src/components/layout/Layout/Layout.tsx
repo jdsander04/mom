@@ -3,13 +3,15 @@ import type { ReactNode } from 'react';
 import { AppBar, Box, Container, Drawer, IconButton, Toolbar, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { useLocation } from 'react-router-dom';
-import { CalendarMonth, HealthAndSafety, History, Home, Menu, MenuBook, ShoppingCart } from '@mui/icons-material';
+import { CalendarMonth, Checklist, HealthAndSafety, History, Home, Kitchen, Menu, MenuBook, ShoppingCart } from '@mui/icons-material';
 import SideBar from '../SideBar';
 
 const NAV_ITEMS = [
   { label: 'Home', href: '/', icon: <Home /> },
   { label: 'Recipe Library', href: '/recipes', icon: <MenuBook /> },
   { label: 'Cart', href: '/cart', icon: <ShoppingCart /> },
+  { label: 'Shopping List', href: '/shop', icon: <Checklist /> },
+  { label: 'Pantry', href: '/pantry', icon: <Kitchen /> },
   { label: 'Meal Planner', href: '/planner', icon: <CalendarMonth /> },
   { label: 'Health and Budgeting', href: '/health', icon: <HealthAndSafety /> },
   { label: 'Order History', href: '/order-history', icon: <History /> },
