@@ -22,19 +22,19 @@ wait_for_db() {
 # Build first, so a broken build leaves the running site alone.
 compose build
 
-if podman volume exists mom_postgres_data_prod; then
-  mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS"
-  compose up -d db
-  wait_for_db
-  backup="$BACKUPS/mom-$(date +%Y%m%d-%H%M%S).sql.gz"
-  podman exec postgres-db-prod pg_dump -U postgres_user postgres | gzip > "$backup"
-  echo "Database backed up to $backup"
-  ls -t "$BACKUPS"/mom-*.sql.gz | tail -n +11 | xargs -r rm --
-fi
-
+# Start the whole stack at once: podman-compose can hang when asked for a single service.
 compose down || true
+podman ps -aq --filter label=io.podman.compose.project=mom | xargs -r podman rm -f --depend
 compose up -d
 wait_for_db
+
+# Back up before migrating.
+mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS"
+backup="$BACKUPS/mom-$(date +%Y%m%d-%H%M%S).sql.gz"
+(umask 077; podman exec postgres-db-prod pg_dump -U postgres_user postgres | gzip > "$backup")
+echo "Database backed up to $backup"
+ls -t "$BACKUPS"/mom-2*.sql.gz | tail -n +11 | xargs -r rm --
+
 podman exec django-backend-prod python manage.py migrate --noinput
 # The static volume keeps its old contents across images, so refresh it.
 podman exec django-backend-prod python manage.py collectstatic --noinput
