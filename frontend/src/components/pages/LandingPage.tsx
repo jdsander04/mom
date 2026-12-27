@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Box, Button, Checkbox, Container, FormControlLabel, Stack, Typography } from '@mui/material';
 import { ShoppingCart } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
+import { CARD_RULE, DEEP_GREEN, onGreen } from '../../theme';
 import foodImage from '../../assets/AdobeStock_307109106.jpeg';
 import recipeCardImage from '../../assets/hand-written-recipes-card.jpeg';
 
@@ -30,9 +31,7 @@ const DINNERS: { name: string; items: [string, string, number, string][] }[] = [
 const signUp = { to: '/login', state: { initialMode: 'signup' } };
 const logIn = { to: '/login', state: { initialMode: 'login' } };
 
-const DEEP_GREEN = '#173d22';
 const RULE = '#d5e3ee';
-const onGreen = { bgcolor: '#fff', color: DEEP_GREEN, '&:hover': { bgcolor: '#e8f3e9' } };
 
 const Brand = ({ color = 'primary.main' }: { color?: string }) => (
   <Stack direction="row" spacing={1} alignItems="center" sx={{ color }}>
@@ -53,7 +52,7 @@ const ListDemo = () => {
 
   return (
     <Box sx={{ bgcolor: '#fff', color: 'text.primary', borderRadius: 1.5, boxShadow: '0 24px 48px rgba(0,0,0,0.3)', overflow: 'hidden' }}>
-      <Box sx={{ px: 3, pt: 2.5, pb: 1.5, borderBottom: '2px solid #d9706a' }}>
+      <Box sx={{ px: 3, pt: 2.5, pb: 1.5, borderBottom: CARD_RULE }}>
         <Typography variant="h3" component="h2">Try it: what's for dinner?</Typography>
         <Stack direction="row" flexWrap="wrap" columnGap={1}>
           {DINNERS.map((dinner, i) => (

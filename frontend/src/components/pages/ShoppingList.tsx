@@ -5,6 +5,7 @@ import {
   ListItemText, Typography,
 } from '@mui/material';
 import { ExpandLess, ExpandMore } from '@mui/icons-material';
+import { CARD_RULE } from '../../theme';
 import PageHeader from '../common/PageHeader';
 import EmptyState from '../common/EmptyState';
 import LoadingState from '../common/LoadingState';
@@ -108,10 +109,10 @@ export default function ShoppingList() {
 
       {aisles.map(aisle => (
         <Box key={aisle} component="section" sx={{ mb: 3 }}>
-          <Typography variant="subtitle2" component="h2" color="text.secondary" sx={{ mb: 1, textTransform: 'capitalize' }}>
-            {aisle}
-          </Typography>
           <Card>
+            <Typography variant="subtitle2" component="h2" color="primary.dark" sx={{ px: 2, py: 1.5, borderBottom: CARD_RULE, textTransform: 'capitalize' }}>
+              {aisle}
+            </Typography>
             <List disablePadding>
               {list.items
                 .filter(i => (i.aisle || 'Other') === aisle)

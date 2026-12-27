@@ -4,6 +4,7 @@ import { AppBar, Box, Container, Drawer, IconButton, Toolbar, Typography, useMed
 import { useTheme } from '@mui/material/styles';
 import { CalendarMonth, Checklist, HealthAndSafety, History, Home, Kitchen, Menu, MenuBook, ShoppingCart } from '@mui/icons-material';
 import SideBar from '../SideBar';
+import { DEEP_GREEN } from '../../../theme';
 
 const NAV_ITEMS = [
   { label: 'Home', href: '/', icon: <Home /> },
@@ -35,9 +36,9 @@ const Layout = ({ children }: { children: ReactNode }) => {
         </Drawer>
       ) : (
         <>
-          <AppBar position="fixed" sx={{ borderBottom: 1, borderColor: 'divider' }}>
+          <AppBar position="fixed" sx={{ bgcolor: DEEP_GREEN, color: '#fff' }}>
             <Toolbar variant="dense">
-              <IconButton edge="start" aria-label="Open navigation" onClick={() => setMobileOpen(true)} sx={{ mr: 1 }}>
+              <IconButton edge="start" color="inherit" aria-label="Open navigation" onClick={() => setMobileOpen(true)} sx={{ mr: 1 }}>
                 <Menu />
               </IconButton>
               <Typography variant="h3" component="span">
