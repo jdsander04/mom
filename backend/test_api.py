@@ -68,7 +68,8 @@ class CoreFlows(Base):
         self.assertEqual(self.add_to_cart(recipe).status_code, 201)
         self.client.patch('/api/cart/recipes/', {'recipe_id': recipe.id, 'serving_size': 3}, format='json')
         self.assertEqual(self.cart_ingredients()[0]['quantity'], 6.0)
-        self.client.delete('/api/cart/recipes/', {'recipe_id': recipe.id}, format='json')
+        response = self.client.delete('/api/cart/recipes/', {'recipe_id': recipe.id}, format='json')
+        self.assertEqual((response.status_code, response.content), (204, b''))  # a body breaks proxies
         self.assertEqual(self.client.get('/api/cart/').json()['recipes'], [])
 
     def test_meal_plan_and_week_to_cart(self):

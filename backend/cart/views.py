@@ -366,9 +366,7 @@ def cart_items(request):
 			ci = cart.items.get(id=item_id)
 			item_name = ci.name
 			ci.delete()
-			return Response({
-				'message': f"Removed {item_name} from cart"
-			}, status=204)
+			return Response(status=204)
 		except (CartItem.DoesNotExist, ValueError, TypeError):
 			return APIError(
 				error_code=ErrorCodes.CART_ITEM_NOT_FOUND,
@@ -544,11 +542,7 @@ def add_recipe_to_cart(request):
 			# Remove recipe from cart
 			cr.delete()
 			
-			return Response({
-				'message': f"Removed '{recipe_name}' and {items_to_remove} ingredients from cart",
-				'recipe_name': recipe_name,
-				'removed_items': items_to_remove
-			}, status=204)
+			return Response(status=204)
 		except (CartRecipe.DoesNotExist, ValueError, TypeError):
 			return APIError(
 				error_code=ErrorCodes.RECIPE_NOT_FOUND,

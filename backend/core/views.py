@@ -187,7 +187,7 @@ def logout(request):
 def delete_account(request):
     user = request.user
     user.delete()
-    return Response({'message': 'Account deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 def _media_headers(response):

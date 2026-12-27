@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Box, Button, Card, IconButton, List, ListItem, ListItemText, TextField } from '@mui/material';
+import { Autocomplete, Box, Button, Card, IconButton, List, ListItem, ListItemText, TextField } from '@mui/material';
 import { Delete } from '@mui/icons-material';
 import PageHeader from '../common/PageHeader';
 import EmptyState from '../common/EmptyState';
@@ -10,6 +10,13 @@ import { useNotify } from '../common/notify';
 import { shoppingApi, useLoadOnFocus } from '../../services/shoppingApi';
 import { getShortErrorMessage, type APIError } from '../../utils/errorHandler';
 import type { PantryItem } from '../../types/cart';
+
+const COMMON_ITEMS = [
+  'Baking powder', 'Baking soda', 'Black pepper', 'Brown sugar', 'Butter', 'Canned tomatoes', 'Chicken broth',
+  'Cinnamon', 'Cumin', 'Eggs', 'Flour', 'Garlic', 'Garlic powder', 'Honey', 'Ketchup', 'Milk', 'Mustard',
+  'Olive oil', 'Onion powder', 'Onions', 'Oregano', 'Paprika', 'Pasta', 'Rice', 'Salt', 'Soy sauce', 'Sugar',
+  'Tomato paste', 'Vanilla extract', 'Vegetable oil', 'Vinegar',
+];
 
 export default function Pantry() {
   const notify = useNotify();
@@ -29,12 +36,11 @@ export default function Pantry() {
 
   useLoadOnFocus(load);
 
-  const add = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return;
+  const addItem = async (value: string) => {
+    if (!value.trim() || adding) return;
     setAdding(true);
     try {
-      await shoppingApi.addPantryItem(name.trim());
+      await shoppingApi.addPantryItem(value.trim());
       setName('');
       await load();
     } catch (e) {
@@ -42,6 +48,11 @@ export default function Pantry() {
     } finally {
       setAdding(false);
     }
+  };
+
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    addItem(name);
   };
 
   const remove = async (item: PantryItem) => {
@@ -57,13 +68,27 @@ export default function Pantry() {
     return error ? <ErrorState message={error} onRetry={load} /> : <LoadingState label="Loading your pantry…" />;
   }
 
+  const owned = new Set(items.map(item => item.name.toLowerCase()));
+  const suggestions = COMMON_ITEMS.filter(item => !owned.has(item.toLowerCase()));
+
   return (
     <Box>
       <PageHeader title="Pantry" subtitle="Things you already have. They're left off your shopping list and Instacart orders." />
       {error && <ErrorState title="Couldn't refresh" message={error} onRetry={load} />}
 
       <Box component="form" onSubmit={add} sx={{ display: 'flex', gap: 1, mb: 3 }}>
-        <TextField fullWidth label="Add an item" value={name} onChange={e => setName(e.target.value)} />
+        <Autocomplete
+          fullWidth
+          freeSolo
+          openOnFocus
+          options={suggestions}
+          inputValue={name}
+          onInputChange={(_, value) => setName(value)}
+          value={null}
+          // picking a suggestion adds it straight away; typed text is added on Enter by the form
+          onChange={(_, value, reason) => reason === 'selectOption' && value && addItem(value)}
+          renderInput={params => <TextField {...params} label="Add an item" />}
+        />
         <Button type="submit" variant="contained" disabled={adding || !name.trim()}>Add</Button>
       </Box>
 
