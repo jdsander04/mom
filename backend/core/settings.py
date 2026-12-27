@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'users',
     'health',
     'django_celery_beat',  # For managing periodic tasks in admin
+    'core',  # registers core's management commands
 ]
 
 MIDDLEWARE = [
