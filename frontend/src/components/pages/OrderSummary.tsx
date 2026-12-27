@@ -14,6 +14,7 @@ import LoadingState from '../common/LoadingState';
 import ErrorState from '../common/ErrorState';
 import { useNotify } from '../common/notify';
 import UndoPopup from '../UndoPopup';
+import WalmartChoice from './WalmartChoice';
 import { useServerConfig } from '../../services/serverConfig';
 
 interface OrderSummaryProps {
@@ -30,6 +31,8 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   const [ordering, setOrdering] = useState(false);
   const [saving, setSaving] = useState(false);
   const config = useServerConfig();
+  // How many of each Walmart product; one unless changed.
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const latest = useRef(0);
 
   // The server merges duplicates and leaves out the pantry.
@@ -99,6 +102,12 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
     }
   };
 
+  const matched = list?.items.filter(i => i.walmart_id) ?? [];
+  // One entry per product, even when an ingredient is listed in two units.
+  const walmartCounts = new Map<string, number>();
+  matched.forEach(i => walmartCounts.set(i.walmart_id!, quantities[i.name] ?? 1));
+  const walmartCart = `https://www.walmart.com/sc/cart/addToCart?items=${[...walmartCounts].map(([id, n]) => (n > 1 ? `${id}_${n}` : id)).join(',')}`;
+
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}>
       <DialogTitle>
@@ -134,7 +143,15 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
                       </IconButton>
                     }
                   >
-                    <ListItemText primary={item.name} secondary={formatAmount(item.quantity, item.unit)} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <ListItemText primary={item.name} secondary={formatAmount(item.quantity, item.unit)} />
+                      <WalmartChoice
+                        item={item}
+                        quantity={quantities[item.name] ?? 1}
+                        onQuantity={(n) => setQuantities(q => ({ ...q, [item.name]: n }))}
+                        onSaved={load}
+                      />
+                    </Box>
                   </ListItem>
                 ))}
               </List>
@@ -150,7 +167,7 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
         )}
       </DialogContent>
 
-      <DialogActions>
+      <DialogActions sx={{ flexWrap: 'wrap', rowGap: 1 }}>
         <Button onClick={onClose}>Cancel</Button>
         <Button onClick={copyList} disabled={!list?.items.length}>Copy list</Button>
         {config?.instacart && (
@@ -158,7 +175,12 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
             Order with Instacart
           </Button>
         )}
-        <Button variant="contained" onClick={saveOrder} loading={saving} disabled={!list?.items.length}>
+        {matched.length > 0 && (
+          <Button variant="contained" href={walmartCart} target="_blank" rel="noopener noreferrer">
+            Add {walmartCounts.size} to Walmart cart
+          </Button>
+        )}
+        <Button variant={matched.length ? 'outlined' : 'contained'} onClick={saveOrder} loading={saving} disabled={!list?.items.length}>
           Save as shopped
         </Button>
       </DialogActions>

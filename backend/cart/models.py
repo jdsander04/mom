@@ -35,3 +35,13 @@ class PantryItem(models.Model):
 	user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
 	name = models.CharField(max_length=255)
 	created_at = models.DateTimeField(auto_now_add=True)
+
+
+class WalmartProduct(models.Model):
+	"""The Walmart product a household buys for an ingredient, for add-to-cart links."""
+	user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+	ingredient = models.CharField(max_length=255)  # merge.name_key, so "onions" finds "onion"
+	item_id = models.CharField(max_length=20)
+
+	class Meta:
+		constraints = [models.UniqueConstraint(fields=['user', 'ingredient'], name='one_walmart_product_per_ingredient')]

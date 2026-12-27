@@ -1,4 +1,6 @@
 """Shopping list and pantry endpoints."""
+import re
+
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, permission_classes
@@ -8,7 +10,10 @@ from rest_framework.response import Response
 from core.error_handlers import APIError, ErrorCodes, handle_not_found_error
 from users.household import data_user
 from .merge import merge, name_key
-from .models import Cart, PantryItem
+from .models import Cart, PantryItem, WalmartProduct
+
+# A bare item id, or a walmart.com product page address, which ends in it
+WALMART_PRODUCT = re.compile(r'(?:(?:https?://)?(?:www\.|business\.)?walmart\.com/ip/(?:[^/?#\s]+/)?)?(\d{5,20})/?(?:[?#]\S*)?')
 
 
 def shopping_list(owner):
@@ -49,7 +54,37 @@ def shopping_list_view(request):
 			return handle_not_found_error('Cart item').to_response()
 		items.update(checked=checked)
 	items, in_pantry = shopping_list(owner)
+	walmart = dict(WalmartProduct.objects.filter(user=owner).values_list('ingredient', 'item_id'))
+	for row in items:
+		row['walmart_id'] = walmart.get(name_key(row['name']))
 	return Response({'items': items, 'in_pantry': in_pantry})
+
+
+@extend_schema(
+	methods=['PUT'],
+	request={'application/json': {'type': 'object', 'properties': {
+		'name': {'type': 'string'}, 'product': {'type': 'string', 'description': 'Walmart product link or id; empty forgets it'}},
+		'required': ['name', 'product']}},
+	responses={200: {'description': 'Saved'}},
+)
+@extend_schema(tags=['Cart'])
+@api_view(['PUT'])
+@permission_classes([IsAuthenticated])
+def walmart_product(request):
+	owner = data_user(request.user)
+	data = request.data if hasattr(request.data, 'get') else {}
+	name, product = data.get('name'), data.get('product')
+	key = name_key(name) if isinstance(name, str) else ''
+	if not key or len(key) > 255 or not isinstance(product, str):
+		return _invalid('name and product are required.')
+	if not product.strip():
+		WalmartProduct.objects.filter(user=owner, ingredient=key).delete()
+		return Response({'walmart_id': None})
+	match = WALMART_PRODUCT.fullmatch(product.strip())
+	if not match:
+		return _invalid('Paste the address of a walmart.com product page.')
+	WalmartProduct.objects.update_or_create(user=owner, ingredient=key, defaults={'item_id': match[1]})
+	return Response({'walmart_id': match[1]})
 
 
 @extend_schema(methods=['GET'], responses={200: {'description': 'Pantry items'}})

@@ -129,6 +129,18 @@ class Bugs(Base):
         order = OrderHistory.objects.create(user=self.user, items_data={}, recipe_names=['Pancakes'])
         self.assertEqual(self.client.post(f'/api/cart/reorder/{order.id}/').status_code, 201)
 
+    def test_walmart_product_is_remembered_by_ingredient(self):
+        self.add_to_cart(self.make_recipe())
+        name = self.client.get('/api/shopping-list/').json()['items'][0]['name']
+        def save(product):
+            return self.client.put('/api/shopping-list/walmart/', {'name': name, 'product': product}, format='json')
+        self.assertEqual(save('https://evil.example/ip/10403017').status_code, 400)
+        link = 'https://www.walmart.com/ip/Great-Value-Flour-5LB/10403017?athbdg=L1600'
+        self.assertEqual(save(link).json(), {'walmart_id': '10403017'})
+        self.assertEqual(self.client.get('/api/shopping-list/').json()['items'][0]['walmart_id'], '10403017')
+        save('')
+        self.assertIsNone(self.client.get('/api/shopping-list/').json()['items'][0]['walmart_id'])
+
     def test_saving_shopping_records_an_order(self):
         self.assertEqual(self.client.post('/api/cart/order/').status_code, 400)
         self.add_to_cart(self.make_recipe())

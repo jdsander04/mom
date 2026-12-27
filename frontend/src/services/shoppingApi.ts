@@ -6,6 +6,8 @@ export const shoppingApi = {
   getList: () => send<ShoppingList>('/shopping-list/'),
   setChecked: (itemIds: number[], checked: boolean) =>
     send('/shopping-list/', 'PATCH', { item_ids: itemIds, checked }),
+  setWalmartProduct: (name: string, product: string) =>
+    send('/shopping-list/walmart/', 'PUT', { name, product }),
   getPantry: () => send<PantryItem[]>('/pantry/'),
   addPantryItem: (name: string) => send<PantryItem>('/pantry/', 'POST', { name }),
   removePantryItem: (id: number) => send(`/pantry/${id}/`, 'DELETE'),

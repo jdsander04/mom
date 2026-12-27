@@ -24,6 +24,7 @@ export interface ShoppingItem {
   aisle: string;
   checked: boolean;
   item_ids: number[];
+  walmart_id?: string | null;
 }
 
 export interface ShoppingList {

@@ -3,6 +3,7 @@ from . import shopping, views
 
 urlpatterns = [
     path('shopping-list/', shopping.shopping_list_view, name='shopping_list'),
+    path('shopping-list/walmart/', shopping.walmart_product, name='walmart_product'),
     path('pantry/', shopping.pantry, name='pantry'),
     path('pantry/<int:item_id>/', shopping.pantry_item, name='pantry_item'),
     path('cart/', views.cart_detail, name='cart_detail'),
