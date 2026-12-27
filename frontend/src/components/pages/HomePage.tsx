@@ -76,7 +76,7 @@ const HomePage = () => {
 
   const sections = [
     { title: 'Recent recipes', recipes: recentRecipes, emptyTitle: 'No recipes yet', empty: 'Recipes you add to your library appear here.' },
-    { title: 'Trending recipes', recipes: trendingRecipes, emptyTitle: 'Nothing trending yet', empty: 'This list updates weekly.' },
+    { title: 'Popular recipes', recipes: trendingRecipes, emptyTitle: 'No popular recipes yet', empty: 'This list updates weekly.' },
   ];
 
   const content = () => {
