@@ -73,7 +73,7 @@ AISLES = {
 	'Produce': [
 		'apple', 'avocado', 'banana', 'basil', 'bean sprout', 'bell pepper', 'berry', 'blueberry', 'broccoli',
 		'cabbage', 'carrot', 'cauliflower', 'celery', 'chile', 'chili', 'cilantro', 'corn', 'cucumber', 'dill',
-		'eggplant', 'garlic', 'ginger', 'grape', 'green bean', 'green onion', 'herb', 'jalapeno', 'kale', 'leek',
+		'eggplant', 'garlic', 'garlic clove', 'ginger', 'grape', 'green bean', 'green onion', 'herb', 'jalapeno', 'kale', 'leek',
 		'lemon', 'lettuce', 'lime', 'mango', 'mint', 'mushroom', 'onion', 'orange', 'parsley', 'peach', 'pear',
 		'pineapple', 'potato', 'pumpkin', 'raspberry', 'rosemary', 'scallion', 'shallot', 'spinach', 'squash',
 		'strawberry', 'thyme', 'tomato', 'zucchini',
