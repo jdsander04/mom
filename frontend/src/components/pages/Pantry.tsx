@@ -73,7 +73,7 @@ export default function Pantry() {
 
   return (
     <Box>
-      <PageHeader title="Pantry" subtitle="Things you already have. They're left off your shopping list and Instacart orders." />
+      <PageHeader title="Pantry" subtitle="Things you already have. They're left off your shopping list." />
       {error && <ErrorState title="Couldn't refresh" message={error} onRetry={load} />}
 
       <Box component="form" onSubmit={add} sx={{ display: 'flex', gap: 1, mb: 3 }}>

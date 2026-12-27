@@ -14,6 +14,7 @@ import LoadingState from '../common/LoadingState';
 import ErrorState from '../common/ErrorState';
 import { useNotify } from '../common/notify';
 import UndoPopup from '../UndoPopup';
+import { useServerConfig } from '../../services/serverConfig';
 
 interface OrderSummaryProps {
   open: boolean;
@@ -27,9 +28,11 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   const [list, setList] = useState<ShoppingList | null>(null);
   const [error, setError] = useState('');
   const [ordering, setOrdering] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const config = useServerConfig();
   const latest = useRef(0);
 
-  // The server merges duplicates and leaves out the pantry, exactly as sent to Instacart.
+  // The server merges duplicates and leaves out the pantry.
   const load = useCallback(async () => {
     const request = ++latest.current;
     try {
@@ -70,6 +73,29 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
       notify('Failed to create the Instacart list. Please try again.', 'error');
     } finally {
       setOrdering(false);
+    }
+  };
+
+  const copyList = async () => {
+    const text = list?.items.map(i => `${i.name} ${formatAmount(i.quantity, i.unit)}`.trim()).join('\n') ?? '';
+    try {
+      await navigator.clipboard.writeText(text);
+      notify('List copied');
+    } catch {
+      notify("Couldn't copy the list", 'error');
+    }
+  };
+
+  const saveOrder = async () => {
+    setSaving(true);
+    try {
+      await apiService.post('/cart/order/');
+      notify('Saved to order history');
+      onClose();
+    } catch {
+      notify('Could not save the order. Please try again.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -126,8 +152,14 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
 
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={order} loading={ordering} disabled={!list?.items.length}>
-          Order with Instacart
+        <Button onClick={copyList} disabled={!list?.items.length}>Copy list</Button>
+        {config?.instacart && (
+          <Button variant="outlined" onClick={order} loading={ordering} disabled={!list?.items.length}>
+            Order with Instacart
+          </Button>
+        )}
+        <Button variant="contained" onClick={saveOrder} loading={saving} disabled={!list?.items.length}>
+          Save as shopped
         </Button>
       </DialogActions>
 

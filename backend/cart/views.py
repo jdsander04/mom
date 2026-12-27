@@ -551,6 +551,43 @@ def add_recipe_to_cart(request):
 			).to_response()
 
 
+def _order_details(cart_recipes):
+	"""What an order history entry keeps about the recipes in the cart."""
+	nutrition = {}
+	for cr in cart_recipes:
+		for nutrient in cr.recipe.nutrients.all():
+			nutrition[nutrient.macro] = nutrition.get(nutrient.macro, 0) + float(nutrient.mass) * float(cr.serving_size)
+	return {
+		'recipe_names': [cr.recipe.name for cr in cart_recipes],
+		'top_recipe_image': next((cr.recipe.image_url for cr in cart_recipes if cr.recipe.image_url), None),
+		'nutrition_data': nutrition,
+	}
+
+
+@extend_schema(tags=['Cart'], request=None, responses={201: {'description': 'Saved to order history'}})
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@authentication_classes([BearerTokenAuthentication])
+@transaction.atomic
+def record_order(request):
+	"""Save the current shopping list to order history, for shopping done without a delivery service."""
+	user = data_user(request.user)
+	cart, _ = Cart.objects.get_or_create(user=user)
+	to_buy, _ = shopping_list(user)
+	if not to_buy:
+		return APIError(
+			error_code=ErrorCodes.VALIDATION_ERROR,
+			message="Cart is empty",
+			details="There is nothing to buy."
+		).to_response()
+	order = OrderHistory.objects.create(
+		user=user,
+		items_data={'title': 'Shopping list', 'ingredients': to_buy},
+		**_order_details(cart.recipes.select_related('recipe').all()),
+	)
+	return Response({'success': True, 'order_id': order.id}, status=201)
+
+
 @extend_schema(
 	methods=['POST'],
 	request={
@@ -687,25 +724,6 @@ def create_instacart_list(request):
 		}
 	}
 	
-	recipe_names = [cr.recipe.name for cr in cart_recipes]
-	
-	# Get top recipe image (first recipe with image)
-	top_recipe_image = None
-	for cr in cart_recipes:
-		if cr.recipe.image_url:
-			top_recipe_image = cr.recipe.image_url
-			break
-	
-	# Calculate total nutrition
-	nutrition_totals = {}
-	for cr in cart_recipes:
-		for nutrient in cr.recipe.nutrients.all():
-			macro = nutrient.macro
-			if macro in nutrition_totals:
-				nutrition_totals[macro] += float(nutrient.mass) * float(cr.serving_size)
-			else:
-				nutrition_totals[macro] = float(nutrient.mass) * float(cr.serving_size)
-	
 	try:
 		logger.info(f'Making Instacart API request with {len(ingredients)} items')
 		response = requests.post(
@@ -745,9 +763,7 @@ def create_instacart_list(request):
 		user=data_user(request.user),
 		instacart_url=recipe_url,
 		items_data=payload,
-		recipe_names=recipe_names,
-		top_recipe_image=top_recipe_image,
-		nutrition_data=nutrition_totals
+		**_order_details(cart_recipes),
 	)
 	return Response({
 		'success': True,

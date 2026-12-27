@@ -88,7 +88,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             'search_recipes', 'get_recipe', 'add_recipe', 'add_recipe_from_url', 'mark_recipe_made',
             'get_meal_plan', 'set_meal_plan', 'add_meal_plan_to_cart', 'add_recipe_to_cart',
             'remove_recipe_from_cart', 'get_shopping_list', 'check_off_items', 'list_pantry',
-            'add_pantry_item', 'remove_pantry_item', 'create_instacart_link',
+            'add_pantry_item', 'remove_pantry_item', 'save_order',
         })
 
     async def test_forwards_each_callers_header(self):

@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { accountApi, errorMessage } from '../../services/accountApi';
 import AuthShell from './AuthShell';
 import PasswordField from './PasswordField';
+import { useServerConfig } from '../../services/serverConfig';
 
 type Mode = 'login' | 'signup' | 'forgot';
 
@@ -30,6 +31,8 @@ const Login = () => {
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
+  const config = useServerConfig();
+  const cannotEmail = mode === 'forgot' && config?.email === false;
 
   useEffect(() => {
     if (isAuthenticated) navigate('/');
@@ -84,22 +87,24 @@ const Login = () => {
         {error && <Alert severity="error">{error}</Alert>}
         {sent && (
           <Alert severity="info">
-            If an account uses that address, a reset link is on its way. Email is only sent if it is set up on this server.
-            If nothing arrives, ask your administrator for a reset link.
+            If an account uses that address, a reset link is on its way.
           </Alert>
+        )}
+
+        {cannotEmail && (
+          <Alert severity="info">This server doesn't send email. Ask the person who runs it for a password reset link.</Alert>
         )}
 
         {mode !== 'forgot' && (
           <TextField {...field('username')} label="Username" autoComplete="username" required slotProps={{ htmlInput: { maxLength: 150 } }} />
         )}
-        {mode !== 'login' && (
+        {mode !== 'login' && !cannotEmail && (
           <TextField
             {...field('email')}
             label="Email"
             type="email"
             autoComplete="email"
             required
-            helperText={mode === 'forgot' ? 'Email is only sent if it is set up on this server; otherwise ask your administrator.' : undefined}
           />
         )}
         {mode !== 'forgot' && (
@@ -121,9 +126,11 @@ const Login = () => {
           />
         )}
 
-        <Button type="submit" variant="contained" disabled={loading}>
-          {loading ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : TITLES[mode]}
-        </Button>
+        {!cannotEmail && (
+          <Button type="submit" variant="contained" disabled={loading}>
+            {loading ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : TITLES[mode]}
+          </Button>
+        )}
 
         <Stack direction="row" justifyContent="space-between" flexWrap="wrap" useFlexGap spacing={1}>
           {mode === 'login' && (

@@ -9,7 +9,7 @@ import recipeCardImage from '../../assets/hand-written-recipes-card.jpeg';
 const FEATURES = [
   ['One recipe library', 'Import from a website or a photo of a recipe card, or type it in. Tag, filter and find it again.'],
   ['Meal planning', 'Plan breakfast, lunch, dinner and snacks, then add a day or a whole week to the cart.'],
-  ['Shopping lists', 'Ingredients are combined and grouped by aisle. Skip what is in your pantry, or send the list to Instacart.'],
+  ['Shopping lists', 'Ingredients are combined and grouped by aisle. Skip what is in your pantry and tick things off as you shop.'],
   ['Cooking mode', 'Large, step-by-step instructions with timers, made for reading from across the kitchen.'],
   ['Shared households', 'Cook from the same recipes, plan and cart as the people you live with.'],
   ['AI assistants', 'Connect your own assistant to search recipes, plan meals and build the list for you.'],

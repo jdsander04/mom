@@ -184,11 +184,10 @@ async def remove_pantry_item(ctx: Context, item_id: Annotated[int, Field(ge=1)])
     return {'message': f'Removed pantry item {item_id}'}
 
 
-@mcp.tool(annotations=ADD, description='Create an Instacart shopping page from the cart, without pantry items, and '
-          'return its link. Nothing is bought until the user checks out there. Each call adds an order to the '
-          'history.')
-async def create_instacart_link(ctx: Context) -> dict[str, Any]:
-    return await api(ctx, 'POST', 'cart/instacart/', json={})
+@mcp.tool(annotations=ADD, description='Save the current shopping list to order history, once the user has shopped '
+          'for it. Nothing is bought. Each call adds an entry.')
+async def save_order(ctx: Context) -> dict[str, Any]:
+    return await api(ctx, 'POST', 'cart/order/', json={})
 
 
 class RequireBearer:

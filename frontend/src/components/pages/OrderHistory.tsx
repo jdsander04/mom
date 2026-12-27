@@ -110,7 +110,7 @@ export default function OrderHistory() {
       {orders.length === 0 ? (
         <EmptyState
           title="No orders yet"
-          description="Orders you send to Instacart show up here."
+          description="Shopping you save from the cart shows up here."
           action={<Button component={Link} to="/cart" variant="contained">Go to cart</Button>}
         />
       ) : orders.map(order => {

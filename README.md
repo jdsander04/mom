@@ -20,7 +20,7 @@ Exposed using cloudflared and containerized using podman
 
 ## AI Agents (MCP)
 
-`mcp-server/` lets an AI agent such as Claude use Mom for you: search, add and cook recipes, plan meals, manage the cart, shopping list and pantry, and create Instacart links. It has no account, household, API key or bulk-delete tools.
+`mcp-server/` lets an AI agent such as Claude use Mom for you: search, add and cook recipes, plan meals, manage the cart, shopping list and pantry, and save shopping to order history.
 
 1. In Mom, open **Profile** and create an API key. It is shown once.
 2. Add the server to Claude Code, replacing `<key>`:
@@ -120,6 +120,11 @@ Swagger UI is served by the backend at `/api/docs/`. A Postman collection (`Mom 
 3. Make your changes and commit them with descriptive messages.
 4. Push your changes to your fork.
 5. Search for existing issues or open a new pull request.
+
+## Optional services
+
+- **Email** (password reset messages): set `EMAIL_HOST` and the related values from `example.env`. Without it, make a link with `python manage.py reset_link <username>`.
+- **Instacart**: closed to new applications. With an existing key, set `INSTACART_API_KEY` and `INSTACART_ENABLED=true`.
 
 ## Continuous deployment
 

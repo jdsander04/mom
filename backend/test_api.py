@@ -129,6 +129,18 @@ class Bugs(Base):
         order = OrderHistory.objects.create(user=self.user, items_data={}, recipe_names=['Pancakes'])
         self.assertEqual(self.client.post(f'/api/cart/reorder/{order.id}/').status_code, 201)
 
+    def test_saving_shopping_records_an_order(self):
+        self.assertEqual(self.client.post('/api/cart/order/').status_code, 400)
+        self.add_to_cart(self.make_recipe())
+        self.assertEqual(self.client.post('/api/cart/order/').status_code, 201)
+        self.assertEqual(OrderHistory.objects.get().recipe_names, ['Pancakes'])
+
+    def test_config_is_public_and_reports_optional_services(self):
+        self.client.credentials()
+        self.client.force_authenticate(None)
+        with override_settings(INSTACART_ENABLED=False, EMAIL_HOST=''):
+            self.assertEqual(self.client.get('/api/config/').json(), {'instacart': False, 'email': False})
+
     @patch.dict('os.environ', {'INSTACART_API_KEY': 'x'})
     def test_failed_instacart_call_leaves_no_order(self):
         self.add_to_cart(self.make_recipe())

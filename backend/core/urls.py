@@ -27,6 +27,7 @@ urlpatterns = [
     re_path(r'^media/(?P<path>.*)$', views.media_proxy, name='media_proxy'),
     
     # Auth paths
+    path('api/config/', views.config, name='config'),
     path('api/auth/signup/', views.signup, name='signup'),
     path('api/auth/login/', views.login, name='login'),
     path('api/auth/logout/', views.logout, name='logout'),
