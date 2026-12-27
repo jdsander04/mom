@@ -39,6 +39,8 @@ export interface Recipe {
 export interface RecipeSummary {
   id: number;
   name: string;
+  image_url?: string;
+  warnings?: string[];
 }
 
 export interface RecipeListResponse {

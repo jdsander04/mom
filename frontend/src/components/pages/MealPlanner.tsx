@@ -1,268 +1,226 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Card, CardContent, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
-  FormControlLabel, IconButton, Link, List, ListItem, Menu, MenuItem, Stack, Typography,
+  Alert, Box, Button, ButtonBase, Card, Dialog, DialogContent, DialogTitle, IconButton, Popover, Stack, Tooltip, Typography,
 } from '@mui/material';
-import { Add, Close, ShoppingCart } from '@mui/icons-material';
+import { Add, AddShoppingCart, ArrowDropDown, ChevronLeft, ChevronRight, Close, ShoppingCart } from '@mui/icons-material';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
-import { useAuth } from '../../contexts/AuthContext';
-import { useCartContext } from '../../contexts/CartContext';
 import { apiService } from '../../services/api';
-import type { Recipe } from '../../types/recipe';
-import type { APIError } from '../../utils/errorHandler';
+import { useLoadOnFocus } from '../../services/shoppingApi';
+import type { Recipe, RecipeSummary } from '../../types/recipe';
 import RecipeDetails from '../common/RecipeAccordion/RecipeDetails';
 import CustomCalendar from '../common/CustomCalendar';
-import RecipeCard from '../common/RecipeCard';
 import PageHeader from '../common/PageHeader';
-import EmptyState from '../common/EmptyState';
 import ErrorState from '../common/ErrorState';
 import LoadingState from '../common/LoadingState';
 import { useNotify } from '../common/notify';
+import AddMealDialog from './planner/AddMealDialog';
+import ShopDialog from './planner/ShopDialog';
+import { MEALS, dayKey, findRecipe, mealCount, toDayPlan } from './planner/plan';
+import type { DayPlan, Meal, MealType, Plans } from './planner/plan';
 
-const MEALS = [
-  { key: 'breakfast', title: 'Breakfast' },
-  { key: 'lunch', title: 'Lunch' },
-  { key: 'dinner', title: 'Dinner' },
-  { key: 'snacks', title: 'Snacks' },
-] as const;
-
-type MealType = (typeof MEALS)[number]['key'];
-interface Meal { id: number; name: string }
-type MealPlan = { date: string } & Record<MealType, Meal[]>;
-
-/** Older entries are plain recipe names rather than {id, name}. */
-function toPlan(date: string, data: Partial<Record<MealType, (Meal | string)[]>> = {}): MealPlan {
-  const meals = (list: (Meal | string)[] = []) => list.map((m) => (typeof m === 'string' ? { id: 0, name: m } : m));
-  return {
-    date,
-    breakfast: meals(data.breakfast),
-    lunch: meals(data.lunch),
-    dinner: meals(data.dinner),
-    snacks: meals(data.snacks),
-  };
-}
-
-const CloseableTitle = ({ title, onClose }: { title?: string; onClose: () => void }) => (
-  <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
-    {title}
-    <IconButton aria-label="Close" onClick={onClose}><Close /></IconButton>
-  </DialogTitle>
-);
+const columns = { display: 'grid', gridTemplateColumns: { xs: '1fr', md: '96px repeat(4, minmax(0, 1fr))' }, columnGap: 1 };
 
 const MealPlanner = () => {
-  const { token } = useAuth();
-  const { refreshCart } = useCartContext();
   const notify = useNotify();
-  const [selectedDate, setSelectedDate] = useState<Dayjs>(dayjs());
-  const [mealPlan, setMealPlan] = useState<MealPlan | null>(null);
-  const [planError, setPlanError] = useState(false);
-  const [recipes, setRecipes] = useState<Recipe[] | null>(null);
-  const [addingTo, setAddingTo] = useState<MealType | null>(null);
+  const [anchor, setAnchor] = useState<Dayjs>(dayjs());
+  const [plans, setPlans] = useState<Plans | null>(null);
+  const [error, setError] = useState(false);
+  const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null);
+  const [adding, setAdding] = useState<{ day: Dayjs; meal: MealType } | null>(null);
+  const [shopping, setShopping] = useState<{ title: string; days: Dayjs[] } | null>(null);
   const [detail, setDetail] = useState<(Recipe & { warnings?: string[] }) | null>(null);
-  const [cartMenuAnchor, setCartMenuAnchor] = useState<HTMLElement | null>(null);
-  const [selectedDates, setSelectedDates] = useState<string[]>([]);
-  const [dateSelectionOpen, setDateSelectionOpen] = useState(false);
+  const [calendarAnchor, setCalendarAnchor] = useState<HTMLElement | null>(null);
 
-  const date = selectedDate.format('YYYY-MM-DD');
-  const authHeaders = useCallback(
-    () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }),
-    [token],
-  );
+  // Saves run one after another, and a reload never overwrites an edit still being saved.
+  const latest = useRef<Plans>({});
+  const queue = useRef(Promise.resolve());
+  const pending = useRef(0);
+  const edits = useRef(0);
 
-  const loadPlan = useCallback(async (day: string, isStale: () => boolean = () => false) => {
-    setMealPlan(null);
-    setPlanError(false);
+  const load = useCallback(async () => {
+    const before = edits.current;
     try {
-      const response = await fetch(`/api/calendar/1/${day}/`, { headers: authHeaders() });
-      if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
-      const data = response.ok ? await response.json() : undefined;
-      if (!isStale()) setMealPlan(toPlan(day, data));
-    } catch (error) {
-      console.error('Error loading meal plan:', error);
-      // No empty fallback: saving over it would erase the real plan.
-      if (!isStale()) setPlanError(true);
+      const [{ data: calendar }, library] = await Promise.all([
+        apiService.get<{ meal_plans: ({ date: string } & Partial<DayPlan>)[] }>('/calendar/0/'),
+        apiService.getRecipes(),
+      ]);
+      setRecipes(library.recipes);
+      if (pending.current > 0 || edits.current !== before) return;
+      latest.current = Object.fromEntries(calendar.meal_plans.map((p) => [p.date, toDayPlan(p)]));
+      setPlans(latest.current);
+      setError(false);
+    } catch (e) {
+      console.error('Error loading the meal plan:', e);
+      setError(true);
     }
-  }, [authHeaders]);
+  }, []);
 
-  useEffect(() => {
-    let stale = false;
-    loadPlan(date, () => stale);
-    return () => { stale = true; };
-  }, [date, loadPlan]);
+  useLoadOnFocus(load);
+  useEffect(() => { latest.current = plans ?? latest.current; }, [plans]);
 
-  useEffect(() => {
-    const load = async () => {
-      const { recipes: summaries } = await apiService.getRecipes();
-      setRecipes(await Promise.all(summaries.map((r) => apiService.getRecipe(r.id))));
-    };
-    load().catch((error) => {
-      console.error('Error loading recipes:', error);
-      setRecipes([]);
-      notify('Could not load your recipes', 'error');
-    });
-  }, [token, notify]);
-
-  const savePlan = async (plan: MealPlan) => {
-    const { date: day, ...meals } = plan;
-    try {
-      const response = await fetch(`/api/calendar/1/${day}/`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify(meals),
+  const change = (day: Dayjs, meal: MealType, update: (meals: Meal[]) => Meal[]) => {
+    const key = dayKey(day);
+    const current = latest.current[key] ?? toDayPlan();
+    const next = { ...current, [meal]: update(current[meal]) };
+    latest.current = { ...latest.current, [key]: next };
+    setPlans(latest.current);
+    edits.current += 1;
+    pending.current += 1;
+    let failed = false;
+    queue.current = queue.current
+      .then(async () => { await apiService.post(`/calendar/0/${key}/`, next); })
+      .catch((e) => {
+        console.error('Error saving the meal plan:', e);
+        failed = true;
+        notify('Could not save the meal plan', 'error');
+      })
+      .finally(() => {
+        pending.current -= 1;
+        if (failed && pending.current === 0) load();
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const saved = toPlan(day, await response.json());
-      // Ignore the reply if another day has been selected meanwhile.
-      setMealPlan((current) => (current?.date === day ? saved : current));
-    } catch (error) {
-      console.error('Error saving meal plan:', error);
-      notify('Could not save the meal plan', 'error');
-    }
-  };
-
-  const addRecipe = (recipe: Recipe) => {
-    if (!mealPlan || !addingTo) return;
-    savePlan({ ...mealPlan, [addingTo]: [...mealPlan[addingTo], { id: recipe.id, name: recipe.name }] });
-    setAddingTo(null);
-  };
-
-  const removeMeal = (meal: MealType, index: number) => {
-    if (!mealPlan) return;
-    savePlan({ ...mealPlan, [meal]: mealPlan[meal].filter((_, i) => i !== index) });
   };
 
   const viewRecipe = async (meal: Meal) => {
-    const id = meal.id || recipes?.find((r) => r.name === meal.name)?.id;
+    const id = findRecipe(recipes ?? [], meal)?.id;
     if (!id) {
       notify('That recipe is no longer in your library', 'info');
       return;
     }
     try {
       setDetail(await apiService.getRecipe(id));
-    } catch (error) {
-      const gone = (error as APIError).status === 404;
-      notify(gone ? 'That recipe is no longer in your library' : 'Could not load the recipe', 'error');
+    } catch {
+      notify('Could not load the recipe', 'error');
     }
   };
 
-  const addToCart = async (path: string, body: object) => {
-    setCartMenuAnchor(null);
-    try {
-      const response = await fetch(path, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      const count = data.recipes.length;
-      notify(`Added ${count} ${count === 1 ? 'recipe' : 'recipes'} to cart`);
-      await refreshCart();
-      return true;
-    } catch (error) {
-      console.error('Error adding to cart:', error);
-      notify('Could not add to cart', 'error');
-      return false;
-    }
-  };
+  if (!plans || !recipes) {
+    return (
+      <>
+        <PageHeader title="Meal planner" />
+        {error ? <ErrorState message="Could not load your meal plan." onRetry={load} /> : <LoadingState />}
+      </>
+    );
+  }
 
-  const addSelectedDates = async () => {
-    if (await addToCart('/api/cart/meal-plans/', { dates: selectedDates })) {
-      setSelectedDates([]);
-      setDateSelectionOpen(false);
-    }
-  };
-
-  const toggleDate = (value: string) =>
-    setSelectedDates((prev) => (prev.includes(value) ? prev.filter((d) => d !== value) : [...prev, value]));
-
-  // A week either side of today.
-  const dateOptions = Array.from({ length: 15 }, (_, i) => dayjs().add(i - 7, 'day'));
+  const start = anchor.startOf('week');
+  const week = Array.from({ length: 7 }, (_, i) => start.add(i, 'day'));
+  const planned = mealCount(plans, week);
+  const thisWeek = start.isSame(dayjs().startOf('week'), 'day');
 
   return (
     <>
       <PageHeader
         title="Meal planner"
-        subtitle={selectedDate.format('dddd, MMMM D, YYYY')}
+        subtitle={planned ? `${planned} ${planned === 1 ? 'meal' : 'meals'} planned this week` : 'Nothing planned this week yet'}
         actions={(
-          <Button variant="contained" startIcon={<ShoppingCart />} onClick={(e) => setCartMenuAnchor(e.currentTarget)}>
-            Add to cart
+          <Button
+            variant="contained"
+            startIcon={<ShoppingCart />}
+            disabled={planned === 0}
+            onClick={() => setShopping({ title: 'Shop for the week', days: week })}
+          >
+            Shop for this week
           </Button>
         )}
       />
+      {error && <ErrorState title="Couldn't refresh" message="Showing what was loaded before." onRetry={load} />}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '340px 1fr' }, gap: 2, alignItems: 'start' }}>
-        <Card>
-          <CustomCalendar value={selectedDate} onChange={setSelectedDate} />
-        </Card>
+      <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 2 }}>
+        <IconButton aria-label="Previous week" onClick={() => setAnchor(anchor.subtract(1, 'week'))}><ChevronLeft /></IconButton>
+        <Button color="inherit" endIcon={<ArrowDropDown />} onClick={(e) => setCalendarAnchor(e.currentTarget)} sx={{ minWidth: 180 }}>
+          {start.format('MMM D')} – {week[6].format('MMM D')}
+        </Button>
+        <IconButton aria-label="Next week" onClick={() => setAnchor(anchor.add(1, 'week'))}><ChevronRight /></IconButton>
+        {!thisWeek && <Button onClick={() => setAnchor(dayjs())}>Today</Button>}
+      </Stack>
 
-        {planError ? (
-          <ErrorState message="Could not load this day’s meals." onRetry={() => loadPlan(date)} />
-        ) : !mealPlan ? (
-          <LoadingState />
-        ) : (
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-            {MEALS.map(({ key, title }) => (
-              <Card key={key}>
-                <CardContent>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography variant="h3" component="h2">{title}</Typography>
-                    <IconButton color="primary" aria-label={`Add ${title.toLowerCase()} recipe`} onClick={() => setAddingTo(key)}>
-                      <Add />
-                    </IconButton>
-                  </Stack>
-                  {mealPlan[key].length === 0 ? (
-                    <Typography variant="body2" color="text.secondary">Nothing planned</Typography>
-                  ) : (
-                    <List dense disablePadding>
-                      {mealPlan[key].map((meal, index) => (
-                        <ListItem
-                          key={`${meal.id}-${index}`}
-                          disableGutters
-                          divider={index < mealPlan[key].length - 1}
-                          secondaryAction={(
-                            <IconButton edge="end" size="small" aria-label={`Remove ${meal.name}`} onClick={() => removeMeal(key, index)}>
-                              <Close fontSize="small" />
-                            </IconButton>
-                          )}
-                        >
-                          <Link component="button" variant="body2" underline="hover" color="text.primary" textAlign="left" onClick={() => viewRecipe(meal)}>
-                            {meal.name}
-                          </Link>
-                        </ListItem>
-                      ))}
-                    </List>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-          </Box>
-        )}
+      <Box sx={{ ...columns, display: { xs: 'none', md: 'grid' }, px: 1.5, mb: 0.5 }}>
+        <span />
+        {MEALS.map((m) => <Typography key={m.key} variant="subtitle2" color="text.secondary">{m.title}</Typography>)}
       </Box>
 
-      <Dialog open={!!addingTo} onClose={() => setAddingTo(null)} maxWidth="sm" fullWidth>
-        <CloseableTitle title={`Add to ${addingTo ?? ''}`} onClose={() => setAddingTo(null)} />
-        <DialogContent>
-          {!recipes ? (
-            <LoadingState label="Loading recipes…" />
-          ) : recipes.length === 0 ? (
-            <EmptyState title="No recipes yet" description="Add recipes to your library first." />
-          ) : (
-            <Stack spacing={1.5}>
-              {recipes.map((recipe) => (
-                <RecipeCard
-                  key={recipe.id}
-                  title={recipe.name}
-                  image={recipe.image_url || ''}
-                  calories={Math.round(recipe.nutrients?.find((n) => n.macro === 'calories')?.mass ?? 0)}
-                  servings={recipe.serves || 1}
-                  onClick={() => addRecipe(recipe)}
-                />
-              ))}
-            </Stack>
-          )}
-        </DialogContent>
-      </Dialog>
+      <Stack spacing={1}>
+        {week.map((day) => {
+          const label = day.format('dddd, MMM D');
+          const isToday = day.isSame(dayjs(), 'day');
+          return (
+            <Card key={dayKey(day)} component="section" aria-label={label} sx={{ p: 1.5, borderColor: isToday ? 'primary.main' : 'divider' }}>
+              <Box sx={columns}>
+                <Box sx={{ display: 'flex', flexDirection: { xs: 'row', md: 'column' }, alignItems: { xs: 'center', md: 'flex-start' }, gap: { xs: 1, md: 0 } }}>
+                  <Typography variant="h3" component="h2" color={isToday ? 'primary' : 'text.primary'}>{day.format('ddd')}</Typography>
+                  <Typography variant="body2" color="text.secondary">{isToday ? 'Today' : day.format('MMM D')}</Typography>
+                  {mealCount(plans, [day]) > 0 && (
+                    <Tooltip title="Shop for this day">
+                      <IconButton size="small" aria-label={`Shop for ${label}`} sx={{ ml: { xs: 'auto', md: -0.5 } }}
+                        onClick={() => setShopping({ title: `Shop for ${label}`, days: [day] })}>
+                        <AddShoppingCart fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                </Box>
+                {MEALS.map(({ key, title }) => (
+                  <Box key={key} sx={{ display: 'flex', flexDirection: { xs: 'row', md: 'column' }, alignItems: { xs: 'center', md: 'stretch' }, gap: 0.5, minWidth: 0 }}>
+                    <Typography variant="body2" color="text.secondary" sx={{ display: { md: 'none' }, width: 76, flexShrink: 0 }}>{title}</Typography>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, flex: { xs: 1, md: 'none' }, minWidth: 0 }}>
+                      {plans[dayKey(day)]?.[key].map((meal, index) => {
+                        const image = findRecipe(recipes, meal)?.image_url;
+                        return (
+                          <Box key={`${meal.id}-${index}`} sx={{ display: 'flex', alignItems: 'center', bgcolor: 'action.hover', borderRadius: 1 }}>
+                            <ButtonBase onClick={() => viewRecipe(meal)} sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 1, p: 0.5, borderRadius: 1, textAlign: 'left', font: 'inherit' }}>
+                              {image && <Box component="img" src={image} alt="" sx={{ width: 28, height: 28, borderRadius: 0.5, objectFit: 'cover', flexShrink: 0 }} />}
+                              <Typography variant="body2" title={meal.name} sx={{ overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                                {meal.name}
+                              </Typography>
+                            </ButtonBase>
+                            <IconButton size="small" aria-label={`Remove ${meal.name} from ${label} ${title.toLowerCase()}`}
+                              onClick={() => change(day, key, (list) => list.filter((_, i) => i !== index))}>
+                              <Close sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                    <IconButton size="small" aria-label={`Add ${title.toLowerCase()} on ${label}`} onClick={() => setAdding({ day, meal: key })}
+                      sx={{ alignSelf: { md: 'flex-start' }, color: 'text.disabled', '&:hover': { color: 'primary.main' } }}>
+                      <Add fontSize="small" />
+                    </IconButton>
+                  </Box>
+                ))}
+              </Box>
+            </Card>
+          );
+        })}
+      </Stack>
+
+      <Popover
+        open={!!calendarAnchor}
+        anchorEl={calendarAnchor}
+        onClose={() => setCalendarAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      >
+        <CustomCalendar value={anchor} onChange={(day) => { setAnchor(day); setCalendarAnchor(null); }} />
+      </Popover>
+
+      {adding && (
+        <AddMealDialog
+          title={`${MEALS.find((m) => m.key === adding.meal)?.title} on ${adding.day.format('dddd, MMM D')}`}
+          recipes={recipes}
+          onClose={() => setAdding(null)}
+          onPick={(recipe) => {
+            change(adding.day, adding.meal, (list) => [...list, { id: recipe.id, name: recipe.name }]);
+            setAdding(null);
+          }}
+        />
+      )}
+
+      {shopping && <ShopDialog {...shopping} plans={plans} recipes={recipes} onClose={() => setShopping(null)} />}
 
       <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth>
-        <CloseableTitle title={detail?.name} onClose={() => setDetail(null)} />
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
+          {detail?.name}
+          <IconButton aria-label="Close" onClick={() => setDetail(null)}><Close /></IconButton>
+        </DialogTitle>
         <DialogContent>
           {detail && (
             <>
@@ -275,43 +233,6 @@ const MealPlanner = () => {
             </>
           )}
         </DialogContent>
-      </Dialog>
-
-      <Menu anchorEl={cartMenuAnchor} open={!!cartMenuAnchor} onClose={() => setCartMenuAnchor(null)}>
-        <MenuItem onClick={() => addToCart('/api/cart/meal-plans/', { dates: [date] })}>This day</MenuItem>
-        <MenuItem
-          onClick={() => addToCart('/api/cart/week/', {
-            start_date: selectedDate.startOf('week').format('YYYY-MM-DD'),
-            end_date: selectedDate.endOf('week').format('YYYY-MM-DD'),
-          })}
-        >
-          This week
-        </MenuItem>
-        <MenuItem onClick={() => { setCartMenuAnchor(null); setDateSelectionOpen(true); }}>Choose days…</MenuItem>
-      </Menu>
-
-      <Dialog open={dateSelectionOpen} onClose={() => setDateSelectionOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Choose days to add to cart</DialogTitle>
-        <DialogContent>
-          <Stack>
-            {dateOptions.map((day) => {
-              const value = day.format('YYYY-MM-DD');
-              return (
-                <FormControlLabel
-                  key={value}
-                  control={<Checkbox checked={selectedDates.includes(value)} onChange={() => toggleDate(value)} />}
-                  label={day.format('ddd, MMM D')}
-                />
-              );
-            })}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDateSelectionOpen(false)}>Cancel</Button>
-          <Button onClick={addSelectedDates} variant="contained" disabled={selectedDates.length === 0}>
-            Add {selectedDates.length} {selectedDates.length === 1 ? 'day' : 'days'}
-          </Button>
-        </DialogActions>
       </Dialog>
     </>
   );

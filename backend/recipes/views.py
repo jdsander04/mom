@@ -382,6 +382,7 @@ def recipe_list(request):
         return Response({'recipes': [{
             'id': recipe.id,
             'name': recipe.name,
+            'image_url': get_media_url(recipe.image_url),
             **_personal_fields(recipe, request.user),
             'times_made': recipe.times_made,
             'warnings': warnings.for_recipe(recipe),
