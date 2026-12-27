@@ -1,5 +1,4 @@
 import { Box, Typography } from '@mui/material';
-import { Restaurant } from '@mui/icons-material';
 
 export interface Nutrition {
   calories?: number;
@@ -39,23 +38,21 @@ const RecipeDetails = ({ imageUrl, nutrition, ingredients = [], instructions = [
 
   return (
     <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 3 }}>
-      <Box sx={{ width: { xs: '100%', md: 220 }, flexShrink: 0 }}>
-        {imageUrl ? (
-          <Box component="img" src={imageUrl} alt="" sx={{ width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 1, display: 'block' }} />
-        ) : (
-          <Box sx={{ height: 120, borderRadius: 1, bgcolor: 'action.hover', color: 'text.disabled', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Restaurant />
-          </Box>
-        )}
-        {rows.length > 0 && (
-          <Box sx={{ mt: 2, color: 'text.secondary', typography: 'body2' }}>
-            <Typography variant="subtitle2" color="text.primary">1 serving</Typography>
-            {rows.map(([key, suffix]) => (
-              <div key={key}>{Math.round(nutrition?.[key] ?? 0)}{suffix}</div>
-            ))}
-          </Box>
-        )}
-      </Box>
+      {(imageUrl || rows.length > 0) && (
+        <Box sx={{ width: { xs: '100%', md: 220 }, flexShrink: 0 }}>
+          {imageUrl && (
+            <Box component="img" src={imageUrl} alt="" sx={{ width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 1, display: 'block' }} />
+          )}
+          {rows.length > 0 && (
+            <Box sx={{ mt: imageUrl ? 2 : 0, color: 'text.secondary', typography: 'body2' }}>
+              <Typography variant="subtitle2" color="text.primary">1 serving</Typography>
+              {rows.map(([key, suffix]) => (
+                <div key={key}>{Math.round(nutrition?.[key] ?? 0)}{suffix}</div>
+              ))}
+            </Box>
+          )}
+        </Box>
+      )}
 
       <Box sx={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 3fr' }, gap: 3, alignContent: 'start', overflowWrap: 'anywhere', '& ul, & ol': { m: 0, pl: 2.5 }, '& li': { mb: 1, typography: 'body2' } }}>
         <div>

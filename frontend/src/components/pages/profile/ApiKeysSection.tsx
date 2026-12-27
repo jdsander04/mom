@@ -100,7 +100,7 @@ const ApiKeysSection = () => {
                 disableGutters
                 divider
                 secondaryAction={(
-                  <Button
+                  <Button color="error"
                     size="small"
                     onClick={() => setConfirmation({
                       title: `Revoke “${key.name}”?`,

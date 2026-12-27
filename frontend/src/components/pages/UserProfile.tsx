@@ -7,7 +7,7 @@ import PreferenceList from './profile/PreferenceList';
 import Section from './profile/Section';
 
 const UserProfile = () => (
-  <Stack spacing={2} sx={{ maxWidth: 720, mx: 'auto' }}>
+  <Stack spacing={2}>
     <PageHeader title="Profile" />
     <PhotoSection />
     <Section title="Food preferences" description="Recipes warn when they may contain something listed here. Check ingredients yourself.">

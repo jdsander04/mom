@@ -59,7 +59,7 @@ const PreferenceList = ({ title, label, path, suggestionsPath }: Props) => {
 
   return (
     <Box>
-      <Typography variant="h3" sx={{ mb: 1 }}>{title}</Typography>
+      <Typography variant="h4" component="h3" sx={{ mb: 1 }}>{title}</Typography>
       {loadError && <ErrorState message={loadError} onRetry={load} />}
       {items.length > 0 && (
         <Stack direction="row" flexWrap="wrap" useFlexGap spacing={1} sx={{ mb: 1.5 }}>

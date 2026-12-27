@@ -75,8 +75,8 @@ const HomePage = () => {
   };
 
   const sections = [
-    { title: 'Recent recipes', recipes: recentRecipes, empty: 'Recipes you add to your library appear here.' },
-    { title: 'Trending recipes', recipes: trendingRecipes, empty: 'Nothing trending yet. This list updates weekly.' },
+    { title: 'Recent recipes', recipes: recentRecipes, emptyTitle: 'No recipes yet', empty: 'Recipes you add to your library appear here.' },
+    { title: 'Trending recipes', recipes: trendingRecipes, emptyTitle: 'Nothing trending yet', empty: 'This list updates weekly.' },
   ];
 
   const content = () => {
@@ -88,7 +88,7 @@ const HomePage = () => {
           <Box component="section" key={section.title}>
             <Typography variant="h2" sx={{ mb: 2 }}>{section.title}</Typography>
             {section.recipes.length === 0 ? (
-              <EmptyState title="No recipes" description={section.empty} />
+              <EmptyState title={section.emptyTitle} description={section.empty} />
             ) : (
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
                 {section.recipes.map((recipe) => (

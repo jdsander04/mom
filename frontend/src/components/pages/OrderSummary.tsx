@@ -3,7 +3,7 @@ import {
   Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItem,
   ListItemText, ListSubheader, useMediaQuery, useTheme,
 } from '@mui/material';
-import { Close, Delete } from '@mui/icons-material';
+import { Delete } from '@mui/icons-material';
 import { useCartContext } from '../../contexts/CartContext';
 import { apiService } from '../../services/api';
 import { formatAmount, shoppingApi } from '../../services/shoppingApi';
@@ -75,9 +75,8 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}>
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <DialogTitle>
         Order summary
-        <IconButton onClick={onClose} aria-label="Close"><Close /></IconButton>
       </DialogTitle>
 
       <DialogContent dividers>
@@ -89,7 +88,7 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
             <List dense disablePadding subheader={<ListSubheader disableGutters>Recipes ({cart.recipes.length})</ListSubheader>}>
               {cart.recipes.map(recipe => (
                 <ListItem key={recipe.recipe_id} disableGutters>
-                  <ListItemText primary={recipe.name} secondary={`× ${recipe.serving_size} recipe`} />
+                  <ListItemText primary={recipe.name} secondary={`${recipe.serving_size}×`} />
                 </ListItem>
               ))}
             </List>

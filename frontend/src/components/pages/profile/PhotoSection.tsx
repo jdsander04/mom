@@ -35,7 +35,7 @@ const PhotoSection = () => {
         <Avatar src={avatarUrl ?? undefined} sx={{ width: 64, height: 64 }}>
           {user?.username.slice(0, 2).toUpperCase()}
         </Avatar>
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
+        <Stack sx={{ flex: '1 1 180px', minWidth: 0 }}>
           <Typography variant="subtitle1" noWrap>{user?.username}</Typography>
           {user?.email && <Typography variant="body2" color="text.secondary" noWrap>{user.email}</Typography>}
         </Stack>

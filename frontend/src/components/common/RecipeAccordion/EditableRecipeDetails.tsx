@@ -65,7 +65,7 @@ const EditableRecipeDetails = ({ value, onChange, tagOptions = [] }: Props) => {
       />
 
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, alignItems: 'stretch' }}>
-        <Typography variant="h3">Ingredients</Typography>
+        <Typography variant="h4" component="h3">Ingredients</Typography>
         {ingredients.map((ingredient, i) => (
           <IngredientFields
             key={ingredient.key}
@@ -81,7 +81,7 @@ const EditableRecipeDetails = ({ value, onChange, tagOptions = [] }: Props) => {
       </Box>
 
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Typography variant="h3">Directions</Typography>
+        <Typography variant="h4" component="h3">Directions</Typography>
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={steps.map((s) => s.key)} strategy={verticalListSortingStrategy}>
             {steps.map((step, i) => (

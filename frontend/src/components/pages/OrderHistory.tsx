@@ -96,15 +96,15 @@ export default function OrderHistory() {
   }
 
   return (
-    <Box sx={{ maxWidth: 800, mx: 'auto' }}>
+    <Box>
       <PageHeader
         title="Order history"
-        actions={
+        actions={orders.length > 0 && (
           <ToggleButtonGroup size="small" exclusive value={viewMode} onChange={(_, v: ViewMode | null) => v && setViewMode(v)}>
             <ToggleButton value="card" aria-label="Card view"><ViewModule fontSize="small" /></ToggleButton>
             <ToggleButton value="list" aria-label="List view"><ViewList fontSize="small" /></ToggleButton>
           </ToggleButtonGroup>
-        }
+        )}
       />
 
       {orders.length === 0 ? (

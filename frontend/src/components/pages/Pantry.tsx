@@ -58,7 +58,7 @@ export default function Pantry() {
   }
 
   return (
-    <Box sx={{ maxWidth: 640, mx: 'auto' }}>
+    <Box>
       <PageHeader title="Pantry" subtitle="Things you already have. They're left off your shopping list and Instacart orders." />
       {error && <ErrorState title="Couldn't refresh" message={error} onRetry={load} />}
 

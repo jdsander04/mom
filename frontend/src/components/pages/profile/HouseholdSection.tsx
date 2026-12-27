@@ -94,7 +94,7 @@ const HouseholdSection = () => {
 
         {members.length > 0 && (
           <Box sx={{ width: '100%' }}>
-            <Typography variant="h3">Members</Typography>
+            <Typography variant="h4" component="h3">Members</Typography>
             <List dense disablePadding>
               {members.map((member) => (
                 <ListItem
@@ -102,7 +102,7 @@ const HouseholdSection = () => {
                   disableGutters
                   divider
                   secondaryAction={is_owner && (
-                    <Button size="small" disabled={busy} onClick={() => confirmRemove(member)}>Remove</Button>
+                    <Button size="small" color="error" disabled={busy} onClick={() => confirmRemove(member)}>Remove</Button>
                   )}
                 >
                   <ListItemText primary={member.username} />
@@ -124,12 +124,12 @@ const HouseholdSection = () => {
             </Button>
           </>
         ) : (
-          <Button variant="outlined" disabled={busy} onClick={confirmLeave}>Leave household</Button>
+          <Button variant="outlined" color="error" disabled={busy} onClick={confirmLeave}>Leave household</Button>
         )}
 
         {is_owner && members.length === 0 && (
           <Box component="form" onSubmit={confirmJoin} sx={{ width: '100%', pt: 2, borderTop: 1, borderColor: 'divider' }}>
-            <Typography variant="h3">Join someone else’s household</Typography>
+            <Typography variant="h4" component="h3">Join someone else’s household</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
               Your own recipes, cart and plan are hidden while you are joined.
             </Typography>

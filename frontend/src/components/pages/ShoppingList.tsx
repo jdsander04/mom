@@ -91,7 +91,7 @@ export default function ShoppingList() {
   const done = list.items.filter(i => i.checked).length;
 
   return (
-    <Box sx={{ maxWidth: 640, mx: 'auto' }}>
+    <Box>
       <PageHeader
         title="Shopping list"
         subtitle={list.items.length ? `${done} of ${list.items.length} picked up` : undefined}

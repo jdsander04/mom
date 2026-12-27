@@ -109,13 +109,13 @@ export default function Cart() {
     });
 
   return (
-    <Box sx={{ maxWidth: 800, mx: 'auto' }}>
+    <Box>
       <PageHeader
         title="Cart"
         subtitle={recipes.length ? `${recipes.length} recipe${recipes.length === 1 ? '' : 's'} · ${allItems.length} ingredients` : undefined}
         actions={recipes.length > 0 && (
           <>
-            <Button component={Link} to="/recipes">Add recipes</Button>
+            <Button component={Link} to="/recipes" variant="outlined">Add recipes</Button>
             <Button component={Link} to="/shop" variant="outlined">Shopping list</Button>
             <Button variant="contained" onClick={() => setOrderSummaryOpen(true)}>Review order</Button>
           </>
@@ -144,27 +144,29 @@ export default function Cart() {
             return (
               <Card key={recipe.recipe_id} sx={{ mb: 2 }}>
                 <CardContent sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
-                  <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
+                  <Box sx={{ flex: { xs: '1 1 100%', sm: 1 }, minWidth: 0 }}>
                     <Typography variant="h3" component="h2">{recipe.name}</Typography>
                     <Typography variant="body2" color="text.secondary">{recipe.ingredients.length} ingredients</Typography>
                   </Box>
-                  <AmountField
-                    label={`Times to make ${recipe.name}`}
-                    value={Math.round(recipe.serving_size)}
-                    min={1}
-                    onCommit={n => setMultiple(recipe.recipe_id, n)}
-                  />
-                  <Typography variant="body2" color="text.secondary">× recipe</Typography>
-                  <IconButton
-                    aria-label={open ? 'Hide ingredients' : 'Show ingredients'}
-                    aria-expanded={open}
-                    onClick={() => setCollapsed(prev => toggled(prev, recipe.recipe_id))}
-                  >
-                    {open ? <ExpandLess /> : <ExpandMore />}
-                  </IconButton>
-                  <IconButton aria-label={`Remove ${recipe.name}`} onClick={() => attempt(() => removeRecipe(recipe.recipe_id))}>
-                    <Delete />
-                  </IconButton>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
+                    <AmountField
+                      label={`Times to make ${recipe.name}`}
+                      value={Math.round(recipe.serving_size)}
+                      min={1}
+                      onCommit={n => setMultiple(recipe.recipe_id, n)}
+                    />
+                    <Typography variant="body2" color="text.secondary">× recipe</Typography>
+                    <IconButton
+                      aria-label={open ? 'Hide ingredients' : 'Show ingredients'}
+                      aria-expanded={open}
+                      onClick={() => setCollapsed(prev => toggled(prev, recipe.recipe_id))}
+                    >
+                      {open ? <ExpandLess /> : <ExpandMore />}
+                    </IconButton>
+                    <IconButton aria-label={`Remove ${recipe.name}`} onClick={() => attempt(() => removeRecipe(recipe.recipe_id))}>
+                      <Delete />
+                    </IconButton>
+                  </Box>
                 </CardContent>
 
                 <Collapse in={open}>
@@ -174,23 +176,25 @@ export default function Cart() {
                       <Box key={item.id}>
                         <Divider />
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 0.5, px: 1, py: 0.5 }}>
-                          <Box component="label" sx={{ flex: '1 1 180px', display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
+                          <Box component="label" sx={{ flex: { xs: '1 1 100%', sm: 1 }, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
                             <Checkbox checked={selected.has(item.id)} onChange={() => setSelected(prev => toggled(prev, item.id))} />
                             <Typography variant="body2">{item.name}</Typography>
                           </Box>
-                          <Button size="small" color="inherit" sx={{ minWidth: 36 }} disabled={disabled} aria-label={`Halve ${item.name}`} onClick={() => setQuantity(item.id, item.quantity * 0.5)}>½×</Button>
-                          <Button size="small" color="inherit" sx={{ minWidth: 36 }} disabled={disabled} aria-label={`Double ${item.name}`} onClick={() => setQuantity(item.id, item.quantity * 2)}>2×</Button>
-                          <IconButton size="small" disabled={disabled} aria-label={`Decrease ${item.name}`} onClick={() => setQuantity(item.id, round(item.quantity - 0.1))}>
-                            <Remove fontSize="small" />
-                          </IconButton>
-                          <AmountField label={`Quantity of ${item.name}`} value={round(item.quantity)} min={0} disabled={disabled} onCommit={n => setQuantity(item.id, n)} />
-                          <Typography variant="body2" color="text.secondary" sx={{ minWidth: 40 }}>{item.unit}</Typography>
-                          <IconButton size="small" disabled={disabled} aria-label={`Increase ${item.name}`} onClick={() => setQuantity(item.id, item.quantity + 0.1)}>
-                            <Add fontSize="small" />
-                          </IconButton>
-                          <IconButton size="small" disabled={disabled} aria-label={`Remove ${item.name}`} onClick={() => withBusy(item.id, () => removeItem(item.id))}>
-                            {disabled ? <CircularProgress size={18} /> : <Delete fontSize="small" />}
-                          </IconButton>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                            <Button size="small" color="inherit" sx={{ minWidth: 36 }} disabled={disabled} aria-label={`Halve ${item.name}`} onClick={() => setQuantity(item.id, item.quantity * 0.5)}>½×</Button>
+                            <Button size="small" color="inherit" sx={{ minWidth: 36 }} disabled={disabled} aria-label={`Double ${item.name}`} onClick={() => setQuantity(item.id, item.quantity * 2)}>2×</Button>
+                            <IconButton size="small" disabled={disabled} aria-label={`Decrease ${item.name}`} onClick={() => setQuantity(item.id, round(item.quantity - 0.1))}>
+                              <Remove fontSize="small" />
+                            </IconButton>
+                            <AmountField label={`Quantity of ${item.name}`} value={round(item.quantity)} min={0} disabled={disabled} onCommit={n => setQuantity(item.id, n)} />
+                            <Typography variant="body2" color="text.secondary" sx={{ minWidth: 40 }}>{item.unit}</Typography>
+                            <IconButton size="small" disabled={disabled} aria-label={`Increase ${item.name}`} onClick={() => setQuantity(item.id, item.quantity + 0.1)}>
+                              <Add fontSize="small" />
+                            </IconButton>
+                            <IconButton size="small" disabled={disabled} aria-label={`Remove ${item.name}`} onClick={() => withBusy(item.id, () => removeItem(item.id))}>
+                              {disabled ? <CircularProgress size={18} /> : <Delete fontSize="small" />}
+                            </IconButton>
+                          </Box>
                         </Box>
                       </Box>
                     );

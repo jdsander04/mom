@@ -80,7 +80,7 @@ export default function Health() {
   const percent = hasBudget ? (budget.spent / budget.weekly_budget) * 100 : 0;
 
   return (
-    <Box sx={{ maxWidth: 960, mx: 'auto' }}>
+    <Box>
       <PageHeader title="Health and budget" subtitle="Track your nutrients and weekly spending" />
 
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>
@@ -148,7 +148,7 @@ export default function Health() {
                 <Divider />
               </>
             )}
-            <Typography variant="subtitle2" sx={{ mt: 2 }}>Aggregated totals</Typography>
+            <Typography variant="subtitle2" sx={{ mt: 2 }}>From orders in the last 7 days</Typography>
             {totals?.totals ? (
               <List dense>
                 {Object.entries({ ...totals.totals, calories: Number(totals.calories ?? 0) }).map(([key, value]) => (
