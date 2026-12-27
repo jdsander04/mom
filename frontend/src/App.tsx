@@ -1,5 +1,7 @@
-import './App.css'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { CssBaseline, ThemeProvider } from '@mui/material'
+import { theme } from './theme'
+import NotifyProvider from './components/common/NotifyProvider'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { CartProvider } from './contexts/CartContext'
 import Layout from './components/layout/Layout'
@@ -46,11 +48,16 @@ function AppContent() {
 
 function App() {
   return (
-    <AuthProvider>
-      <Router>
-        <AppContent />
-      </Router>
-    </AuthProvider>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <NotifyProvider>
+        <AuthProvider>
+          <Router>
+            <AppContent />
+          </Router>
+        </AuthProvider>
+      </NotifyProvider>
+    </ThemeProvider>
   )
 }
 

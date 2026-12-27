@@ -1,67 +1,18 @@
-Preferences API (CRUD)
-======================
-
-All endpoints are under /api/ and require Token authentication (Authorization: Token <token>).
-
-1) Get full preferences
-
-GET /api/preferences/
-Response: { diets: Array, allergens: Array }
-
-2) Replace full lists
-
-PUT /api/preferences/
-Body JSON: { diets: [...], allergens: [...] }
-Response: { diets: [...], allergens: [...] }
-
-3) Diets CRUD (frontend-friendly shape)
-
-- Add diet (POST)
-  POST /api/preferences/diets/
-  Body: { id?: string, value: string }
-  Response: { diets: [...] }
-
-- Update diet (PATCH)
-  PATCH /api/preferences/diets/<item_id>/
-  Body: { value: string }
-  Response: { diets: [...] }
-
-- Delete diet (DELETE)
-  DELETE /api/preferences/diets/<item_id>/delete/
-  Response: { diets: [...] }
-
-4) Allergens CRUD — identical shape under /api/preferences/allergens/
-
-Notes on IDs and shapes:
-- The endpoints accept preference lists stored as either simple string arrays (['Vegan']) or arrays of objects ([{id, value}]). The CRUD endpoints append dicts {id, value} when adding.
-- If you use the frontend code which stores items as { id, value } objects, use those IDs when updating or deleting.
-
-Run migrations:
-
-Inside the backend container run:
-
-python manage.py makemigrations
-python manage.py migrate
 Preferences API
 ===============
 
-This app provides simple user preferences for diets and allergens and suggestion endpoints used by the frontend.
+Per-user diet and allergen lists, plus suggestion endpoints. All paths are under `/api/` and require `Authorization: Bearer <token>`.
 
-Endpoints (all under /api/ and require Token auth):
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `preferences/` | | `{diets, allergens}` |
+| PUT | `preferences/` | `{diets: [...], allergens: [...]}` (replaces both lists) | `{diets, allergens}` |
+| POST | `preferences/diets/` | `{value, id?}` | `{diets}` |
+| PATCH | `preferences/diets/<item_id>/` | `{value}` | `{diets}` |
+| DELETE | `preferences/diets/<item_id>/delete/` | | `{diets}` |
+| GET | `preferences/diet_suggestions/?q=ve` | | `{suggestions}` |
+| GET | `preferences/ingredient_suggestions/?q=pe` | | `{suggestions}` |
 
-- GET /api/preferences/
-  - Response: { diets: string[], allergens: string[] }
+Allergens have the same POST/PATCH/DELETE endpoints under `preferences/allergens/`.
 
-- PUT /api/preferences/
-  - Request JSON: { diets: string[], allergens: string[] }
-  - Response: { diets: string[], allergens: string[] }
-
-- GET /api/preferences/diet_suggestions/?q=ve
-  - Response: { suggestions: string[] }
-
-- GET /api/preferences/ingredient_suggestions/?q=pe
-  - Response: { suggestions: string[] }
-
-Notes:
-- The app uses a simple `Preference` model with JSON lists for `diets` and `allergens`.
-- Run `python manage.py makemigrations preferences` and `python manage.py migrate` to create the DB table.
+List items are either strings or `{id, value}` objects. Objects are addressed by `id`, strings by their position in the list. A new item is stored as an object only if the list already holds objects.

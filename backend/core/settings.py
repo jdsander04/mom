@@ -50,7 +50,6 @@ INSTALLED_APPS = [
     'storages',
     
     'cart',
-    'meal_plan',
     'diet',
     'meal_calendar',
     'recipes',
@@ -181,27 +180,8 @@ SPECTACULAR_SETTINGS = {
 # CORS settings
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOWED_HEADERS = [
-    'accept',
-    'accept-encoding',
-    'authorization',
-    'content-type',
-    'dnt',
-    'origin',
-    'user-agent',
-    'x-csrftoken',
-    'x-requested-with',
-]
-CORS_ALLOWED_METHODS = [
-    'DELETE',
-    'GET',
-    'OPTIONS',
-    'PATCH',
-    'POST',
-    'PUT',
-]
 
-# Disable CSRF for API endpoints
+# Origins trusted for CSRF-protected (session) requests, i.e. the admin
 CSRF_TRUSTED_ORIGINS = [
     'http://localhost:3000', 
     'http://127.0.0.1:3000',
@@ -242,9 +222,6 @@ if MINIO_ENABLED:
             'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
         },
     }
-    # Also set for backward compatibility with older Django versions
-    DEFAULT_FILE_STORAGE = 'storages.backends.s3boto3.S3Boto3Storage'
-
     AWS_ACCESS_KEY_ID = os.getenv('MINIO_ROOT_USER', '')
     AWS_SECRET_ACCESS_KEY = os.getenv('MINIO_ROOT_PASSWORD', '')
     AWS_STORAGE_BUCKET_NAME = os.getenv('MEDIA_BUCKET', 'media')

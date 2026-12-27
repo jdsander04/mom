@@ -806,3 +806,10 @@
   transform: translateY(-2px);
   box-shadow: 0 6px 20px rgba(76, 175, 80, 0.4);
 }
+
+/* Stick below the mobile top bar (see Layout). */
+@media (max-width: 899.95px) {
+  .stickyHeader {
+    top: 48px;
+  }
+}

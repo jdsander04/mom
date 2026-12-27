@@ -3,16 +3,14 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework import status
 from django.http import FileResponse, Http404
-from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 from io import BytesIO
-from PIL import Image
-import os
+from PIL import Image, UnidentifiedImageError
+import logging
 from .serializers import ProfileImageUploadSerializer
-from core.media_utils import get_media_url
-from core.error_handlers import (
-    APIError, ErrorCodes, handle_file_upload_error, safe_api_call
-)
+from core.error_handlers import APIError, ErrorCodes, handle_file_upload_error
+
+logger = logging.getLogger(__name__)
 
 
 class ProfileImageView(APIView):
@@ -90,7 +88,12 @@ class ProfileImageView(APIView):
                 'message': 'Profile image updated successfully'
             }, status=status.HTTP_200_OK)
             
-        except Exception as e:
+        except (UnidentifiedImageError, Image.DecompressionBombError):
+            return handle_file_upload_error(
+                'type', uploaded_file.name, allowed_types=['JPEG', 'PNG', 'GIF', 'WEBP']
+            ).to_response()
+        except Exception:
+            logger.exception('Profile image upload failed for user %s', user.id)
             return handle_file_upload_error('upload', uploaded_file.name).to_response()
 
 
@@ -102,13 +105,9 @@ class ProfileImageFileView(APIView):
         if not user.profile_image:
             raise Http404()
         file = user.profile_image
-        # Ensure we use the configured storage backend (MinIO or filesystem)
-        # Access the storage from the file field, or fall back to default_storage
-        storage = getattr(file, 'storage', default_storage)
-        file_name = file.name
         try:
             # Open file from storage backend (works for both MinIO and filesystem)
-            file_obj = storage.open(file_name, 'rb')
+            file_obj = file.storage.open(file.name, 'rb')
             response = FileResponse(file_obj, as_attachment=False)
             # Let browsers cache briefly; adjust as needed
             response['Cache-Control'] = 'private, max-age=60'

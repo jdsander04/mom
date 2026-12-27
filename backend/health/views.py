@@ -6,6 +6,9 @@ from .serializers import AllergySerializer, NutrientSerializer, BudgetSerializer
 from django.db import DatabaseError
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class HealthSummaryView(APIView):
@@ -54,10 +57,11 @@ class NutritionTotalsView(APIView):
             try:
                 UserNutritionSnapshot.objects.create(user=user, data=totals['totals'], total_calories=totals['calories'])
             except Exception:
-                pass
+                logger.warning('Could not save nutrition snapshot', exc_info=True)
             return Response(totals)
-        except Exception as e:
-            return Response({'detail': 'Failed to compute nutrition totals', 'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception('Failed to compute nutrition totals')
+            return Response({'detail': 'Failed to compute nutrition totals'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class AllergyListCreateView(generics.ListCreateAPIView):
@@ -92,15 +96,11 @@ class BudgetRetrieveUpdateView(APIView):
 
     def get(self, request):
         try:
-            try:
-                budget, _ = Budget.objects.get_or_create(user=request.user)
-                # Update spent with actual weekly spending from order history
-                weekly_spent = Budget.get_weekly_spent(request.user)
-                data = BudgetSerializer(budget).data
-                data['spent'] = weekly_spent
-                return Response(data)
-            except Budget.DoesNotExist:
-                return Response({'weekly_budget': 0, 'spent': 0})
+            budget, _ = Budget.objects.get_or_create(user=request.user)
+            # Update spent with actual weekly spending from order history
+            data = BudgetSerializer(budget).data
+            data['spent'] = Budget.get_weekly_spent(request.user)
+            return Response(data)
         except DatabaseError:
             return Response(
                 {'detail': 'Database not ready. Please run migrations.'},
@@ -135,14 +135,17 @@ class AddSpentView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        data = request.data or {}
-        amount = data.get('amount')
+        data = request.data
+        amount = data.get('amount') if isinstance(data, dict) else None
         if amount is None:
             return Response({'detail': 'Missing amount'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             amt = Decimal(str(amount))
         except (InvalidOperation, ValueError, TypeError):
+            return Response({'detail': 'Invalid amount'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not amt.is_finite():
             return Response({'detail': 'Invalid amount'}, status=status.HTTP_400_BAD_REQUEST)
 
         if amt < 0:
@@ -156,7 +159,8 @@ class AddSpentView(APIView):
                 current = budget.spent or Decimal('0')
                 budget.spent = current + amt
                 budget.save()
-        except Exception as e:
-            return Response({'detail': 'Failed to update budget', 'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except Exception:
+            logger.exception('Failed to update budget')
+            return Response({'detail': 'Failed to update budget'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response(BudgetSerializer(budget).data)

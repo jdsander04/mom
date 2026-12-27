@@ -39,54 +39,58 @@ Exposed using cloudflared and containerized using podman
 
 ## Prerequisites
 
-Ensure you have the following installed on your system:
-- Docker
-- Docker Compose
+- Docker with Docker Compose, or Podman with podman-compose
 
-## Installation and Setup
+## Development Setup
 
-1. **Clone the Repository**
+1. **Clone the repository**
    ```bash
    git clone https://github.com/jdsander04/mom.git
    cd mom
    ```
 
-2. **Environment Configuration**
-   The application requires environment variables for configuration. You can find example configuration files in the root and backend directories.
+2. **Configure the environment**: copy `backend/example.env` to `backend/.env` and fill it in.
 
-   - Create a `.env` file in the `backend/` directory based on `backend/example.env`.
-   - Create a `.env` file in the root directory if applicable based on `example.env`.
-
-3. **Build and Run the Application**
-   Use Docker Compose to build and start the services.
-
+3. **Build and start**
    ```bash
-   docker-compose up --build
+   docker compose up --build
    ```
 
-   This command will start the following services:
-   - **Backend**: Django application running on port 8000
-   - **Frontend**: React application running on port 5173
-   - **Database**: PostgreSQL database running on port 5432
-   - **Redis**: Redis server running on port 6379
-   - **MinIO**: Object storage service (API: 9000, Console: 9001)
-   - **Celery**: Worker for background tasks
+4. **First run only**: create the database tables and the media bucket.
+   ```bash
+   docker compose exec backend python manage.py migrate
+   docker compose exec backend python manage.py init_minio_bucket
+   ```
 
-## Accessing the Application
+Services: backend (8000), frontend (5173), PostgreSQL (5432), Redis (6379), MinIO (API 9000, console 9001), plus a Celery worker for background tasks and Celery beat for the weekly trending recipe fetch.
 
-- **Frontend**: http://localhost:5173
-- **Backend API**: http://localhost:8000
-- **MinIO Console**: http://localhost:9001
+- Frontend: http://localhost:5173
+- Backend API: http://localhost:8000/api/
+- MinIO console: http://localhost:9001
+
+## Production
+
+```bash
+./run_prod_podman.sh
+```
+
+This builds and starts `docker-compose.prod.yml`: nginx serves the frontend on port 8081 and proxies to Gunicorn. The MinIO console is only reachable from the host itself (127.0.0.1:9001). After an update that includes migrations, run `python manage.py migrate` in the backend container. Set the database password in `docker-compose.prod.yml` (it is left blank in the repository) to match `DB_PASSWORD` in `backend/.env`.
+
+## Tests
+
+```bash
+docker compose exec backend python manage.py test
+```
 
 ## API Documentation
 
-The project includes a Postman collection (`Mom API.postman_collection.json`) in the root directory, which contains a comprehensive list of API endpoints and usage examples.
+Swagger UI is served by the backend at `/api/docs/`. A Postman collection (`Mom API.postman_collection.json`) is also included in the root directory.
 
 ## Project Structure
 
-- **backend/**: Contains the Django source code, including apps for recipes, meal plans, users, and core functionality.
-- **frontend/**: Contains the React source code, configured with Vite and TypeScript.
-- **docker-compose.yml**: Orchestration file for defining and running multi-container Docker applications.
+- **backend/**: Django apps (recipes, cart, meal calendar, users, health, diet, preferences) and the `core` project.
+- **frontend/**: React + TypeScript app built with Vite.
+- **docker-compose.yml** / **docker-compose.prod.yml**: development and production stacks.
 
 ## Contribution
 

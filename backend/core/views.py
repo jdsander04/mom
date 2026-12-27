@@ -1,4 +1,4 @@
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
@@ -10,7 +10,6 @@ from core.error_handlers import (
 from drf_spectacular.utils import extend_schema
 from django.http import HttpResponse, Http404
 from django.conf import settings
-from core.authentication import BearerTokenAuthentication
 from core.media_utils import get_storage_url
 from django.core.files.storage import default_storage
 from PIL import Image
@@ -22,6 +21,16 @@ import mimetypes
 import uuid
 
 logger = logging.getLogger(__name__)
+
+def _user_data(user):
+    return {
+        'id': user.id,
+        'username': user.username,
+        'email': user.email,
+        'first_name': user.first_name,
+        'last_name': user.last_name,
+        'date_joined': user.date_joined
+    }
 
 @extend_schema(
     methods=['POST'],
@@ -47,14 +56,14 @@ def signup(request):
     email = request.data.get('email')
     
     # Validate required fields
-    if not username:
+    if not username or not isinstance(username, str):
         return APIError(
             error_code=ErrorCodes.MISSING_REQUIRED_FIELD,
             message="Missing username",
             details="Username is required to create an account."
         ).to_response()
     
-    if not password:
+    if not password or not isinstance(password, str):
         return APIError(
             error_code=ErrorCodes.MISSING_REQUIRED_FIELD,
             message="Missing password",
@@ -101,17 +110,10 @@ def signup(request):
         ).to_response()
     
     user = UserModel.objects.create_user(username=username, password=password, email=email)
-    token, created = Token.objects.get_or_create(user=user)
+    token, _ = Token.objects.get_or_create(user=user)
     return Response({
         'token': token.key, 
-        'user': {
-            'id': user.id,
-            'username': user.username,
-            'email': user.email,
-            'first_name': user.first_name,
-            'last_name': user.last_name,
-            'date_joined': user.date_joined
-        }
+        'user': _user_data(user)
     }, status=status.HTTP_201_CREATED)
 
 @extend_schema(
@@ -136,14 +138,14 @@ def login(request):
     password = request.data.get('password')
     
     # Validate required fields
-    if not username:
+    if not username or not isinstance(username, str):
         return APIError(
             error_code=ErrorCodes.MISSING_REQUIRED_FIELD,
             message="Missing username",
             details="Username is required to log in."
         ).to_response()
     
-    if not password:
+    if not password or not isinstance(password, str):
         return APIError(
             error_code=ErrorCodes.MISSING_REQUIRED_FIELD,
             message="Missing password",
@@ -152,17 +154,10 @@ def login(request):
     
     user = authenticate(username=username, password=password)
     if user:
-        token, created = Token.objects.get_or_create(user=user)
+        token, _ = Token.objects.get_or_create(user=user)
         return Response({
             'token': token.key, 
-            'user': {
-                'id': user.id,
-                'username': user.username,
-                'email': user.email,
-                'first_name': user.first_name,
-                'last_name': user.last_name,
-                'date_joined': user.date_joined
-            },
+            'user': _user_data(user),
             'message': f"Welcome back, {user.username}!"
         })
     else:
@@ -192,6 +187,15 @@ def delete_account(request):
     user = request.user
     user.delete()
     return Response({'message': 'Account deleted successfully'}, status=status.HTTP_204_NO_CONTENT)
+
+
+def _media_headers(response):
+    response['Cache-Control'] = 'public, max-age=3600'
+    # Uploads are user-controlled: never let one run script on this origin.
+    # (PDFs are exempt because sandboxing breaks the browser's viewer.)
+    if response['Content-Type'] != 'application/pdf':
+        response['Content-Security-Policy'] = 'sandbox'
+    return response
 
 
 def media_proxy(request, path):
@@ -233,10 +237,7 @@ def media_proxy(request, path):
                 # Create HTTP response with appropriate headers
                 http_response = HttpResponse(file_content, content_type=content_type)
                 
-                # Set cache headers
-                http_response['Cache-Control'] = 'public, max-age=3600'
-                
-                return http_response
+                return _media_headers(http_response)
                 
             except ClientError as e:
                 error_code = e.response.get('Error', {}).get('Code', '')
@@ -255,7 +256,7 @@ def media_proxy(request, path):
             file_path = os.path.join(media_root, path)
             
             # Security check: ensure the file is within MEDIA_ROOT
-            if not os.path.abspath(file_path).startswith(os.path.abspath(media_root)):
+            if not os.path.abspath(file_path).startswith(os.path.abspath(media_root) + os.sep):
                 raise Http404("Invalid media path")
             
             if not os.path.exists(file_path):
@@ -270,9 +271,7 @@ def media_proxy(request, path):
                 content_type = 'application/octet-stream'
             
             http_response = HttpResponse(file_content, content_type=content_type)
-            http_response['Cache-Control'] = 'public, max-age=3600'
-            
-            return http_response
+            return _media_headers(http_response)
             
     except Http404:
         raise
@@ -386,7 +385,6 @@ def media_proxy(request, path):
 )
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
-@authentication_classes([BearerTokenAuthentication])
 @safe_api_call
 def media_upload(request):
     """
@@ -444,9 +442,11 @@ def media_upload(request):
             allowed_types=['PNG', 'JPEG', 'GIF', 'WEBP', 'BMP']
         ).to_response()
     
-    # Generate unique file name
+    # Generate unique file name. Extension and content type come from the decoded
+    # image, never from the client, which could otherwise store e.g. HTML.
     unique_id = str(uuid.uuid4())[:8]
-    file_extension = file.name.split('.')[-1].lower() if '.' in file.name else 'jpg'
+    file_extension = 'jpg' if image.format == 'JPEG' else image.format.lower()
+    file.content_type = Image.MIME[image.format]
     # Use a generic uploads folder instead of recipe_images
     file_name = f"uploads/images/{request.user.id}_{unique_id}.{file_extension}"
     logger.debug(f"MEDIA_UPLOAD: Generated file path: {file_name}")

@@ -4,7 +4,6 @@ import { apiService } from '../services/api';
 
 interface UseRecipesReturn {
   recipes: Recipe[];
-  popularRecipes: Recipe[];
   trendingRecipes: Recipe[];
   recentRecipes: Recipe[];
   loading: boolean;
@@ -14,7 +13,6 @@ interface UseRecipesReturn {
 
 export const useRecipes = (): UseRecipesReturn => {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
-  const [popularRecipes, setPopularRecipes] = useState<Recipe[]>([]);
   const [trendingRecipes, setTrendingRecipes] = useState<Recipe[]>([]);
   const [recentRecipes, setRecentRecipes] = useState<Recipe[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,18 +43,9 @@ export const useRecipes = (): UseRecipesReturn => {
       // Set all recipes
       setRecipes(sortedRecipes);
       
-      // Get trending and recent recipes
-      const [trending, recent] = await Promise.all([
-        apiService.getTrendingRecipes(),
-        apiService.getRecentRecipes()
-      ]);
-      
-      setTrendingRecipes(trending);
-      setRecentRecipes(recent);
-      
-      // Keep popular recipes for backward compatibility (can be removed later)
-      const popular = await apiService.getPopularRecipes(6);
-      setPopularRecipes(popular);
+      // Recent = newest five of what we already fetched
+      setRecentRecipes(sortedRecipes.slice(0, 5));
+      setTrendingRecipes(await apiService.getTrendingRecipes());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch recipes');
       console.error('Error fetching recipes:', err);
@@ -71,7 +60,6 @@ export const useRecipes = (): UseRecipesReturn => {
 
   return {
     recipes,
-    popularRecipes,
     trendingRecipes,
     recentRecipes,
     loading,

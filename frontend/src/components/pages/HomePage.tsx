@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Typography } from '@mui/material';
+import { Box, Dialog, DialogTitle, DialogContent, DialogActions, Button, Typography } from '@mui/material';
 import RecipeCard from '../common/RecipeCard';
 import RecipeDetails from '../common/RecipeAccordion/RecipeDetails';
 import styles from './HomePage.module.css';
@@ -165,7 +165,7 @@ const HomePage = () => {
   ];
 
   return (
-    <>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
       {sections.map((section) => [
         <h1 key={`${section.title}-title`} className={styles.pageTitle}>
           {section.title}
@@ -229,7 +229,7 @@ const HomePage = () => {
           </Button>
         </DialogActions>
       </Dialog>
-    </>
+    </Box>
   );
 };
 

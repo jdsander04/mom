@@ -1,15 +1,23 @@
-from recipe_scrapers import scrape_me
+import html
+import ipaddress
+import json
+import logging
+import math
+import os
+import re
+import socket
+from urllib.parse import urljoin, urlparse
+
 import requests
 from bs4 import BeautifulSoup
-import json
-import os
-import logging
+from django.db import transaction
 from dotenv import load_dotenv
-from urllib.parse import urlparse
-import re
-
-from openai import OpenAI
 from ingredient_parser import parse_ingredient
+from openai import OpenAI
+from recipe_scrapers import HEADERS as SCRAPER_HEADERS, scrape_html
+
+from cart.services import add_ingredients_to_cart
+from .models import Ingredient, Nutrient, Step
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(message)s', datefmt='%d/%b/%Y %H:%M:%S')
@@ -17,82 +25,8 @@ logger = logging.getLogger(__name__)
 
 load_dotenv()
 
-
-def _get_text_from_ocr(image_url: str) -> str:
-    """Extract text from image using OCR service.
-    
-    This function tries multiple common OCR API formats:
-    1. POST /ocr with JSON body
-    2. POST / with JSON body
-    3. Various response formats
-    
-    Returns combined text from all detected lines.
-    """
-    from django.conf import settings
-    
-    ocr_url = getattr(settings, 'OCR_SERVICE_URL', 'http://ocr:8000')
-    
-    # Try common OCR API endpoints
-    endpoints_to_try = [
-        f"{ocr_url}/ocr",
-        f"{ocr_url}/",
-        f"{ocr_url}/predict",
-        f"{ocr_url}/extract",
-    ]
-    
-    for api_url in endpoints_to_try:
-        try:
-            logger.info(f"OCR: Trying endpoint {api_url} for image: {image_url}")
-            
-            # Try different request formats
-            response = requests.post(
-                api_url,
-                json={'image_url': image_url, 'image': image_url, 'url': image_url},
-                timeout=30,
-                headers={'Content-Type': 'application/json'}
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                logger.info(f"OCR: Success with endpoint {api_url}")
-                
-                # Handle various response formats
-                text_lines = []
-                
-                # Format 1: {"results": [{"text": "..."}, ...]}
-                if isinstance(result, dict) and 'results' in result:
-                    text_lines = [item.get('text', '') for item in result['results'] if item.get('text')]
-                
-                # Format 2: {"text": "..."}
-                elif isinstance(result, dict) and 'text' in result:
-                    text_lines = [result['text']]
-                
-                # Format 3: {"predictions": [{"text": "..."}, ...]}
-                elif isinstance(result, dict) and 'predictions' in result:
-                    text_lines = [item.get('text', '') for item in result['predictions'] if item.get('text')]
-                
-                # Format 4: [{"text": "..."}, ...]
-                elif isinstance(result, list):
-                    text_lines = [item.get('text', '') for item in result if isinstance(item, dict) and item.get('text')]
-                
-                full_text = '\n'.join(text_lines).strip()
-                if full_text:
-                    logger.info(f"OCR: Extracted {len(text_lines)} lines of text")
-                    return full_text
-                else:
-                    logger.warning(f"OCR: No text found in response from {api_url}")
-            else:
-                logger.warning(f"OCR: Endpoint {api_url} returned status {response.status_code}")
-                
-        except requests.exceptions.RequestException as e:
-            logger.warning(f"OCR: Failed to connect to {api_url}: {e}")
-            continue
-        except Exception as e:
-            logger.warning(f"OCR: Error parsing response from {api_url}: {e}")
-            continue
-    
-    logger.error(f"OCR: All endpoints failed for image: {image_url}")
-    return ""
+MAX_DECIMAL = 10_000_000  # DecimalField(max_digits=10, decimal_places=3)
+MAX_SERVES = 2_147_483_647
 
 
 def _normalize_unicode_fractions(text: str) -> str:
@@ -175,25 +109,96 @@ def parse_serves_value(value) -> int:
     """Parse a serves/servings/yields value into a positive integer if possible.
 
     Accepts numbers or strings like "4", "4 servings", "Serves 6", "1 serving".
-    Returns int or None if not parseable or <= 0.
+    Returns int or None if not parseable, <= 0, or too large to store.
     """
     if value is None:
         return None
     try:
         n = int(value)
-        return n if n > 0 else None
     except Exception:
-        pass
+        m = re.search(r"(\d+)", _normalize_unicode_fractions(str(value)))
+        n = int(m.group(1)) if m else 0
+    return n if 0 < n <= MAX_SERVES else None
+
+
+def _to_amount(value, default=0.0) -> float:
+    """A non-negative, storable number, or `default`."""
     try:
-        s = str(value)
-        s = _normalize_unicode_fractions(s)
-        m = re.search(r"(\d+)", s)
-        if m:
-            n = int(m.group(1))
-            return n if n > 0 else None
-    except Exception:
-        return None
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if math.isfinite(number) and 0 <= number < MAX_DECIMAL else default
+
+
+def save_recipe_contents(recipe, ingredients=(), steps=(), nutrients=()):
+    """Create the related rows of a recipe from already-cleaned dicts."""
+    Ingredient.objects.bulk_create([Ingredient(recipe=recipe, **i) for i in ingredients])
+    Step.objects.bulk_create([Step(recipe=recipe, **s) for s in steps])
+    Nutrient.objects.bulk_create([Nutrient(recipe=recipe, **n) for n in nutrients])
+
+
+@transaction.atomic
+def replace_ingredients(recipe, ingredients):
+    """Replace a recipe's ingredients and refill every cart that contains it.
+
+    Deleting an Ingredient cascades to CartItem, so cart items must be rebuilt.
+    """
+    cart_recipes = list(recipe.cartrecipe_set.select_related('cart'))
+    recipe.ingredients.all().delete()
+    save_recipe_contents(recipe, ingredients=ingredients)
+    for cart_recipe in cart_recipes:
+        add_ingredients_to_cart(cart_recipe.cart, recipe, cart_recipe.serving_size)
+
+
+def extracted_serves(data: dict):
+    """First parseable serves/servings/yields value of an extracted recipe."""
+    for key in ('serves', 'servings', 'yields'):
+        serves = parse_serves_value(data.get(key))
+        if serves:
+            return serves
     return None
+
+
+def extracted_contents(data: dict):
+    """Turn scraper/LLM output into (ingredients, steps, nutrients) dicts that fit the models."""
+    ingredients = []
+    for item in data.get('ingredients') or []:
+        if isinstance(item, str):
+            parsed = [{**p, 'original_text': item} for p in parse_ingredient_string(item)]
+        elif isinstance(item, dict):
+            parsed = [item]
+        else:
+            continue
+        for p in parsed:
+            name = str(p.get('name') or '').strip()[:500]
+            if name:
+                ingredients.append({
+                    'name': name,
+                    'quantity': _to_amount(p.get('quantity')),
+                    'unit': str(p.get('unit') or '').strip()[:100],
+                    'original_text': str(p.get('original_text') or ''),
+                })
+
+    instructions = data.get('instructions_list') or []
+    if not instructions and data.get('instructions'):
+        instructions = [data['instructions']]
+    steps = [
+        {'description': text[:1000], 'order': order}
+        for order, text in enumerate(instructions, 1)
+        if text and isinstance(text, str)
+    ]
+
+    nutrients = []
+    raw_nutrients = data.get('nutrients')
+    if isinstance(raw_nutrients, dict):
+        for macro, mass in raw_nutrients.items():
+            if isinstance(mass, str):
+                mass = mass.split()[0] if mass.split() else 0
+            mass = _to_amount(mass or 0, default=None)
+            if macro and mass is not None:
+                nutrients.append({'macro': str(macro)[:100], 'mass': mass})
+
+    return ingredients, steps, nutrients
 
 
 def _sanitize_html_summary(summary: str) -> str:
@@ -243,14 +248,6 @@ def normalize_spoonacular_recipe_data(recipe: dict) -> dict:
             'ready_in_minutes': None,
         }
 
-    def _get_float(value, default=0.0):
-        try:
-            if value is None or value == '':
-                return float(default)
-            return float(value)
-        except (TypeError, ValueError):
-            return float(default)
-
     def _get_int(value, default=0):
         try:
             if value is None or value == '':
@@ -281,12 +278,11 @@ def normalize_spoonacular_recipe_data(recipe: dict) -> dict:
 
     for ingredient in ingredient_list:
         # Get original text first for deduplication
-        original_text = ingredient.get('original', '').strip()
+        original_text = (ingredient.get('original') or '').strip()
         if not original_text:
             continue
             
         # Decode HTML entities
-        import html
         original_text = html.unescape(original_text)
         
         # Skip duplicates based on original text
@@ -328,7 +324,7 @@ def normalize_spoonacular_recipe_data(recipe: dict) -> dict:
 
         ingredients.append({
             'name': name[:255],
-            'quantity': round(_get_float(amount, 0.0), 3),
+            'quantity': round(_to_amount(amount), 3),
             'unit': unit[:50],
             'original_text': original_text[:500],
         })
@@ -360,7 +356,7 @@ def normalize_spoonacular_recipe_data(recipe: dict) -> dict:
 
     # Nutrients
     nutrients = []
-    nutrition_data = recipe.get('nutrition', {})
+    nutrition_data = recipe.get('nutrition') or {}
     for nutrient in nutrition_data.get('nutrients', []):
         if not isinstance(nutrient, dict):
             continue
@@ -368,7 +364,7 @@ def normalize_spoonacular_recipe_data(recipe: dict) -> dict:
         macro = _NUTRIENT_NAME_MAP.get(name)
         if not macro:
             continue
-        amount = _get_float(nutrient.get('amount'), 0.0)
+        amount = _to_amount(nutrient.get('amount'))
 
         # Avoid duplicate macro entries - keep the first non-zero
         if any(existing.get('macro') == macro for existing in nutrients):
@@ -397,315 +393,134 @@ def _get_openai_client():
     api_key = os.getenv('OPENAI_API_KEY')
     if not api_key:
         raise ValueError("OPENAI_API_KEY not found in environment")
-    
-    import subprocess
-    import sys
-    
-    # Use subprocess to avoid proxy environment variable issues
-    try:
-        # Create a minimal OpenAI client without any environment interference
-        from openai import OpenAI as OpenAIClient
-        return OpenAIClient(api_key=api_key)
-    except Exception as e:
-        logger.error(f"OpenAI client initialization failed: {e}")
-        # If OpenAI fails, return None to skip LLM processing
-        return None
+    return OpenAI(api_key=api_key)
+
+
+def _parse_llm_response(response, default_title: str) -> dict:
+    """Turn a chat completion into a recipe dict. Raises ValueError on bad output."""
+    content = (response.choices[0].message.content or '').strip().lstrip('\ufeff')
+    if not content:
+        raise ValueError("Empty response from OpenAI")
+
+    # Handle markdown code blocks
+    if '```json' in content:
+        start = content.find('```json') + 7
+        end = content.rfind('```')
+        if end > start:
+            content = content[start:end]
+    elif content.startswith('```') and content.endswith('```'):
+        content = content[3:-3]
+
+    result = json.loads(content.strip())
+    if not isinstance(result, dict):
+        return {"is_recipe": False, "reason": "Invalid JSON structure"}
+
+    result.setdefault('is_recipe', True)
+    if result['is_recipe']:
+        result.setdefault('title', default_title)
+        result.setdefault('description', 'Extracted recipe')
+        result.setdefault('ingredients', [])
+        result.setdefault('instructions_list', [])
+
+    serves = extracted_serves(result)
+    if serves:
+        result['serves'] = serves
+    return result
+
 
 def _get_recipe_from_llm(text: str) -> dict:
     """Uses OpenAI to extract structured recipe data from raw text."""
-    logger.info(f"LLM: Starting extraction with text length: {len(text) if text else 0}")
-    # log OPENAI_API_KEY length for debugging
-    logger.debug(f"LLM: OPENAI_API_KEY length: {len(os.getenv('OPENAI_API_KEY') or '')}")
     if not text or len(text.strip()) < 10:
-        logger.warning("LLM: Text too short, returning placeholder")
-        result = {"title": "Recipe from URL", "description": "Processing...", "ingredients": [], "instructions_list": [], "is_recipe": False, "reason": "Insufficient content for a recipe"}
-        logger.info(f"LLM: Decision is_recipe={result['is_recipe']} reason='{result['reason']}'")
-        return result
-    
-    # Limit input text (no html.escape to preserve useful characters)
-    sanitized_text = text[:5000]
-    logger.debug(f"LLM: Text length: {len(sanitized_text)}")
-    
+        return {"is_recipe": False, "reason": "Insufficient content for a recipe"}
+
     try:
-        logger.debug("LLM: Getting OpenAI client...")
-        client = _get_openai_client()
-        
-        if not client:
-            logger.error("LLM: OpenAI client unavailable")
-            result = {"title": "Recipe from URL", "description": "OpenAI unavailable", "ingredients": [], "instructions_list": [], "is_recipe": False, "reason": "LLM unavailable"}
-            logger.info(f"LLM: Decision is_recipe={result['is_recipe']} reason='{result['reason']}'")
-            return result
-        
-        logger.info("LLM: Making API call to OpenAI...")
-        logger.info('"POST https://api.openai.com/v1/chat/completions HTTP/1.1" PENDING 0')
-        response = client.chat.completions.create(
+        response = _get_openai_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": "You are a strict recipe extraction expert. Return ONLY valid JSON. If the text is not about a recipe, you MUST return {\\\"is_recipe\\\": false, \\\"reason\\\": \\\"brief reason\\\"}. If it is a recipe, return {\\\"is_recipe\\\": true, \\\"title\\\": string, \\\"description\\\": string, \\\"ingredients\\\": [{\\\"name\\\": string, \\\"quantity\\\": number, \\\"unit\\\": string}], \\\"instructions_list\\\": [string], \\\"serves\\\"?: number} and nothing else."},
                 {"role": "system", "content": "If available infer servings as an integer in 'serves'; otherwise omit it."},
-                {"role": "user", "content": f"Decide if this is a recipe and extract it if so. Text follows:\n\n{sanitized_text}"}
+                {"role": "user", "content": f"Decide if this is a recipe and extract it if so. Text follows:\n\n{text[:5000]}"}
             ],
             max_tokens=1500,
             temperature=0,
             timeout=30
         )
-        
-        logger.info("LLM: Received response from OpenAI")
-        content = response.choices[0].message.content
-        if content:
-            content = content.strip()
-        logger.info(f'"POST https://api.openai.com/v1/chat/completions HTTP/1.1" 200 {len(content) if content else 0}')
-        
-        if not content:
-            logger.error("LLM: Empty response from OpenAI")
-            raise ValueError("Empty response from OpenAI")
-        
-        # Log first 200 chars for debugging
-        logger.debug(f"LLM: Raw response content (first 200 chars): {content[:200]}")
-        
-        # Remove BOM if present
-        if content.startswith('\ufeff'):
-            content = content[1:]
-            logger.debug("LLM: Removed BOM from response")
-        
-        # Handle markdown code blocks - be more aggressive
-        if '```json' in content:
-            # Extract content between ```json and ```
-            start = content.find('```json') + 7
-            end = content.rfind('```')
-            if start > 6 and end > start:
-                content = content[start:end].strip()
-                logger.debug("LLM: Extracted JSON from ```json code block")
-        elif content.startswith('```') and content.endswith('```'):
-            # Extract content between ``` and ```
-            content = content[3:-3].strip()
-            logger.debug("LLM: Extracted JSON from ``` code block")
-        
-        # Additional cleanup - remove any leading/trailing whitespace and newlines
-        content = content.strip()
-        
-        # Try to parse JSON
-        try:
-            result = json.loads(content)
-            logger.debug(f"LLM: Parsed JSON result: {result}")
-        except json.JSONDecodeError as e:
-            logger.error(f"LLM: JSON parsing failed: {e}")
-            logger.error(f"LLM: Failed content (first 500 chars): {content[:500]}")
-            logger.error(f"LLM: Failed content repr: {repr(content[:200])}")
-            raise ValueError(f"Invalid JSON from OpenAI: {e}")
-        
-        # Ensure required fields exist with meaningful defaults
-        if not isinstance(result, dict):
-            result = {"is_recipe": False, "reason": "Invalid JSON structure"}
-        result.setdefault('is_recipe', True)
-        logger.info(f"LLM: Decision is_recipe={result.get('is_recipe')} reason='{result.get('reason', '')}'")
-        if result.get('is_recipe'):
-            result.setdefault('title', 'Recipe from URL')
-            result.setdefault('description', 'Extracted recipe')
-            result.setdefault('ingredients', [])
-            result.setdefault('instructions_list', [])
-            logger.info(
-                "LLM: Extracted counts title='%s' ingredients=%d steps=%d",
-                result.get('title'),
-                len(result.get('ingredients') or []),
-                len(result.get('instructions_list') or [])
-            )
-        
-        # Convert string ingredients to proper format if needed, with fraction handling
-        if result['ingredients'] and isinstance(result['ingredients'][0], str):
-            formatted_ingredients = []
-            for ing in result['ingredients']:
-                parsed_list = parse_ingredient_string(ing)
-                for parsed in parsed_list:
-                    if parsed["name"] or parsed["quantity"]:
-                        formatted_ingredients.append(parsed)
-            result['ingredients'] = formatted_ingredients
-
-        # Normalize serves under various possible keys
-        serves_candidates = [
-            result.get('serves'),
-            result.get('servings'),
-            result.get('yields'),
-        ]
-        for candidate in serves_candidates:
-            parsed_serves = parse_serves_value(candidate)
-            if parsed_serves:
-                result['serves'] = parsed_serves
-                break
-        
-        logger.info(f"LLM: Final result with defaults: {result}")
-        return result
+        return _parse_llm_response(response, 'Recipe from URL')
     except Exception as e:
         logger.error(f"LLM extraction failed: {e}")
-        logger.error('"POST https://api.openai.com/v1/chat/completions HTTP/1.1" 500 0')
-        result = {"title": "Recipe from URL", "description": "Could not extract recipe details", "ingredients": [], "instructions_list": [], "is_recipe": False, "reason": "LLM error"}
-        logger.info(f"LLM: Decision is_recipe={result['is_recipe']} reason='{result['reason']}'")
-        return result
-
+        return {"is_recipe": False, "reason": "LLM error"}
 
 
 def _get_recipe_from_image(image_base64: str, image_format: str = "png") -> dict:
     """Uses OpenAI Vision to extract structured recipe data from a base64-encoded image."""
-    logger.info(f"OCR: Starting image extraction from base64 data")
-    
     try:
-        logger.debug("OCR: Getting OpenAI client...")
-        client = _get_openai_client()
-        
-        if not client:
-            logger.error("OCR: OpenAI client unavailable")
-            result = {"is_recipe": False, "reason": "OpenAI unavailable"}
-            return result
-        
-        logger.info("OCR: Making API call to OpenAI Vision...")
-        logger.info('"POST https://api.openai.com/v1/chat/completions HTTP/1.1" PENDING 0')
-        
-        # Prepare image data URL with base64
-        image_data_url = f"data:image/{image_format};base64,{image_base64}"
-        
-        response = client.chat.completions.create(
+        response = _get_openai_client().chat.completions.create(
             model="gpt-4o",  # Use gpt-4o for vision capabilities
             messages=[
                 {"role": "system", "content": "You are a strict recipe extraction expert. Return ONLY valid JSON. If the image does not contain a recipe, you MUST return {\\\"is_recipe\\\": false, \\\"reason\\\": \\\"brief reason\\\"}. If it is a recipe, return {\\\"is_recipe\\\": true, \\\"title\\\": string, \\\"description\\\": string, \\\"ingredients\\\": [{\\\"name\\\": string, \\\"quantity\\\": number, \\\"unit\\\": string}], \\\"instructions_list\\\": [string], \\\"serves\\\"?: number} and nothing else."},
                 {"role": "system", "content": "If available infer servings as an integer in 'serves'; otherwise omit it. Parse fractions accurately (1/2, 2/3, etc.) and handle mixed numbers (1 1/2)."},
                 {"role": "user", "content": [
                     {"type": "text", "text": "Decide if this is a recipe and extract it if so."},
-                    {"type": "image_url", "image_url": {"url": image_data_url}}
+                    {"type": "image_url", "image_url": {"url": f"data:image/{image_format};base64,{image_base64}"}}
                 ]}
             ],
             max_tokens=1500,
             temperature=0,
             timeout=60  # Longer timeout for image processing
         )
-        
-        logger.info("OCR: Received response from OpenAI")
-        content = response.choices[0].message.content
-        if content:
-            content = content.strip()
-        logger.info(f'"POST https://api.openai.com/v1/chat/completions HTTP/1.1" 200 {len(content) if content else 0}')
-        
-        if not content:
-            logger.error("OCR: Empty response from OpenAI")
-            raise ValueError("Empty response from OpenAI")
-        
-        # Log first 200 chars for debugging
-        logger.debug(f"OCR: Raw response content (first 200 chars): {content[:200]}")
-        
-        # Remove BOM if present
-        if content.startswith('\ufeff'):
-            content = content[1:]
-            logger.debug("OCR: Removed BOM from response")
-        
-        # Handle markdown code blocks - be more aggressive
-        if '```json' in content:
-            # Extract content between ```json and ```
-            start = content.find('```json') + 7
-            end = content.rfind('```')
-            if start > 6 and end > start:
-                content = content[start:end].strip()
-                logger.debug("OCR: Extracted JSON from ```json code block")
-        elif content.startswith('```') and content.endswith('```'):
-            # Extract content between ``` and ```
-            content = content[3:-3].strip()
-            logger.debug("OCR: Extracted JSON from ``` code block")
-        
-        # Additional cleanup - remove any leading/trailing whitespace and newlines
-        content = content.strip()
-        
-        # Try to parse JSON
-        try:
-            result = json.loads(content)
-            logger.debug(f"OCR: Parsed JSON result: {result}")
-        except json.JSONDecodeError as e:
-            logger.error(f"OCR: JSON parsing failed: {e}")
-            logger.error(f"OCR: Failed content (first 500 chars): {content[:500]}")
-            logger.error(f"OCR: Failed content repr: {repr(content[:200])}")
-            raise ValueError(f"Invalid JSON from OpenAI: {e}")
-        
-        # Ensure required fields exist with meaningful defaults
-        if not isinstance(result, dict):
-            result = {"is_recipe": False, "reason": "Invalid JSON structure"}
-        
-        result.setdefault('is_recipe', True)
-        logger.info(f"OCR: Decision is_recipe={result.get('is_recipe')} reason='{result.get('reason', '')}'")
-        
-        if result.get('is_recipe'):
-            result.setdefault('title', 'Recipe from Image')
-            result.setdefault('description', 'Extracted recipe')
-            result.setdefault('ingredients', [])
-            result.setdefault('instructions_list', [])
-            logger.info(
-                "OCR: Extracted counts title='%s' ingredients=%d steps=%d",
-                result.get('title'),
-                len(result.get('ingredients') or []),
-                len(result.get('instructions_list') or [])
-            )
-        
-        # Convert string ingredients to proper format if needed
-        if result['ingredients'] and isinstance(result['ingredients'][0], str):
-            formatted_ingredients = []
-            for ing in result['ingredients']:
-                parsed_list = parse_ingredient_string(ing)
-                for parsed in parsed_list:
-                    if parsed["name"] or parsed["quantity"]:
-                        formatted_ingredients.append(parsed)
-            result['ingredients'] = formatted_ingredients
-        
-        # Normalize serves under various possible keys
-        serves_candidates = [
-            result.get('serves'),
-            result.get('servings'),
-            result.get('yields'),
-        ]
-        for candidate in serves_candidates:
-            parsed_serves = parse_serves_value(candidate)
-            if parsed_serves:
-                result['serves'] = parsed_serves
-                break
-        
-        logger.info(f"OCR: Final result with defaults: {result}")
-        return result
-        
+        return _parse_llm_response(response, 'Recipe from Image')
     except Exception as e:
         logger.error(f"OCR extraction failed: {e}")
-        logger.error('"POST https://api.openai.com/v1/chat/completions HTTP/1.1" 500 0')
-        result = {"is_recipe": False, "reason": "OCR error"}
-        logger.info(f"OCR: Decision is_recipe={result['is_recipe']} reason='{result['reason']}'")
-        return result
+        return {"is_recipe": False, "reason": "OCR error"}
+
+
+def is_public_url(url: str) -> bool:
+    """True for http(s) URLs whose host resolves only to public addresses (SSRF guard)."""
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            return False
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    except (OSError, ValueError):
+        return False
+    return bool(addresses) and all(a.is_global and not a.is_multicast for a in addresses)
+
+
+def _safe_get(url: str, headers: dict):
+    """GET that checks the URL and every redirect target with is_public_url."""
+    for _ in range(10):
+        if not is_public_url(url):
+            raise ValueError(f"Refusing to fetch non-public URL: {url}")
+        response = requests.get(url, headers=headers, timeout=30, allow_redirects=False)
+        location = response.headers.get('Location')
+        if response.status_code not in (301, 302, 303, 307, 308) or not location:
+            response.raise_for_status()
+            return response
+        url = urljoin(url, location)
+    raise ValueError("Too many redirects")
+
+
+_BROWSER_HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Referer': 'https://www.google.com/',
+    'Upgrade-Insecure-Requests': '1',
+    'Sec-Ch-Ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
+    'Sec-Ch-Ua-Mobile': '?0',
+    'Sec-Ch-Ua-Platform': '"Windows"',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'cross-site',
+    'Sec-Fetch-User': '?1',
+}
 
 
 def _get_text_from_website(url):
     """Fetches clean recipe content from URL for LLM processing."""
     try:
-        # Validate URL
-        parsed = urlparse(url)
-        if not parsed.scheme in ['http', 'https'] or not parsed.netloc:
-            raise ValueError("Invalid URL")
-        
-        response = requests.get(
-            url, 
-            timeout=30,  # Increased timeout
-            headers={
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-                'Accept-Language': 'en-US,en;q=0.9',
-                'Referer': 'https://www.google.com/',
-                'Upgrade-Insecure-Requests': '1',
-                'Sec-Ch-Ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-                'Sec-Ch-Ua-Mobile': '?0',
-                'Sec-Ch-Ua-Platform': '"Windows"',
-                'Sec-Fetch-Dest': 'document',
-                'Sec-Fetch-Mode': 'navigate',
-                'Sec-Fetch-Site': 'cross-site',
-                'Sec-Fetch-User': '?1',
-            },
-            allow_redirects=True
-        )
-        response.raise_for_status()
-        
-        # Log the request
-        logger.info(f'"GET {url} HTTP/1.1" {response.status_code} {len(response.content)}')
-        
+        response = _safe_get(url, _BROWSER_HEADERS)
         soup = BeautifulSoup(response.content, 'html.parser')
         
         # Remove unwanted elements
@@ -742,74 +557,25 @@ def _get_text_from_website(url):
         return full_text[:10000]  # Limit text length
         
     except Exception as e:
-        logger.error(f"Failed to fetch website content: {e}")
-        logger.error(f'"GET {url} HTTP/1.1" 500 0')
+        logger.error(f"Failed to fetch website content from {url}: {e}")
         return ""
 
-def recipe_from_url(url, use_async=False):
-    """
-    Extract recipe from URL using scraper first, then AI fallback.
-    
-    Args:
-        url: URL to extract recipe from
-        use_async: If True and LLM fallback is needed, returns None to signal async processing
-    
-    Returns:
-        dict: Recipe data if successful, None if async processing is needed, or error dict if failed
-    """
-    if not url:
-        logger.warning("RECIPE_EXTRACT: No URL provided")
-        return None
-    
-    logger.info(f"RECIPE_EXTRACT: Attempting to extract recipe from: {url}")
-    
-    try:
-        # Validate URL format
-        parsed = urlparse(url)
-        if not parsed.scheme in ['http', 'https'] or not parsed.netloc:
-            raise ValueError("Invalid URL format")
-        
-        logger.info("RECIPE_EXTRACT: Trying recipe scraper...")
-        scraper = scrape_me(url)
-        result = scraper.to_json()  # This already returns a dict, no need to json.loads()
-        logger.debug(f"RECIPE_EXTRACT: Scraper result keys: {list(result.keys()) if result else 'None'}")
-        logger.debug(f"RECIPE_EXTRACT: Scraper title: {result.get('title') if result else 'None'}")
-        logger.debug(f"RECIPE_EXTRACT: Scraper ingredients count: {len(result.get('ingredients', [])) if result else 0}")
-        
-        # Check if scraper result is actually useful
-        if result and result.get('title') and (result.get('ingredients') or result.get('instructions_list')):
-            logger.info(f"RECIPE_EXTRACT: Returning scraper result")
-            return result
-        else:
-            logger.warning(f"RECIPE_EXTRACT: Scraper result incomplete, will try AI fallback")
-    except Exception as e:
-        logger.error(f"RECIPE_EXTRACT: Recipe scraping failed: {e}")
-        result = None
-    
-    # Fallback to AI extraction
-    if use_async:
-        # Signal that async processing is needed
-        logger.info("RECIPE_EXTRACT: LLM fallback needed, returning None for async processing")
-        return None
-    
-    logger.info("RECIPE_EXTRACT: Falling back to AI extraction...")
-    try:
-        text = _get_text_from_website(url)
-        logger.debug(f"RECIPE_EXTRACT: Extracted text length: {len(text) if text else 0}")
-        if text:
-            ai_result = _get_recipe_from_llm(text)
-            logger.debug(f"RECIPE_EXTRACT: AI result: {ai_result}")
-            return ai_result
-    except Exception as e:
-        logger.error(f"RECIPE_EXTRACT: AI fallback failed: {e}")
-    
-    logger.error("RECIPE_EXTRACT: All extraction methods failed")
-    result = {"title": "Recipe from URL", "description": "Recipe extraction failed", "ingredients": [], "instructions_list": [], "is_recipe": False, "reason": "No recipe detected"}
-    logger.info(f"RECIPE_EXTRACT: Decision is_recipe={result['is_recipe']} reason='{result['reason']}'")
-    return result
 
-def recipe_from_file(file):
-    pass
+def recipe_from_url(url):
+    """Extract a recipe with the site scraper.
+
+    Returns None when the scraper can't (the caller then queues the LLM fallback).
+    """
+    try:
+        response = _safe_get(url, SCRAPER_HEADERS)
+        result = scrape_html(response.content.decode('utf-8'), org_url=url).to_json()
+        if result.get('title') and (result.get('ingredients') or result.get('instructions_list')):
+            return result
+        logger.warning(f"Scraper result incomplete for {url}")
+    except Exception as e:
+        logger.warning(f"Recipe scraping failed for {url}: {e}")
+    return None
+
 
 def get_spoonacular_api_key():
     """Get Spoonacular API key from environment."""
@@ -872,146 +638,37 @@ def fetch_trending_recipes_from_spoonacular(api_key, number=10):
                     if steps:
                         recipe['analyzedInstructions'] = [{'steps': steps}]
     
-    # Primary: use complexSearch sorted by popularity (most appropriate for trending)
-    popularity_url = "https://api.spoonacular.com/recipes/complexSearch"
-    popularity_params = {
-        'apiKey': api_key,
-        'number': number,
-        'sort': 'popularity',
-        'sortDirection': 'desc',
-        'addRecipeInformation': True,
-        'fillIngredients': True
-    }
-    
-    try:
-        logger.info(f"Fetching {number} trending recipes from Spoonacular (popularity search)...")
-        response = requests.get(popularity_url, params=popularity_params, timeout=30)
+    def fetch(endpoint, params, key):
+        response = requests.get(
+            f"https://api.spoonacular.com/recipes/{endpoint}",
+            params={'apiKey': api_key, 'number': number, **params},
+            timeout=30,
+        )
         response.raise_for_status()
-        
-        data = response.json()
-        if isinstance(data, dict) and data.get('status') and data.get('status') != 'success':
-            logger.warning(f"Spoonacular popularity endpoint status='{data.get('status')}' message='{data.get('message', '')}'")
-        recipes = data.get('results') or []
-        
-        if recipes:
-            ensure_instructions(recipes)
-            for recipe in recipes:
-                try:
-                    recipe['normalized_recipe'] = normalize_spoonacular_recipe_data(recipe)
-                except Exception as normalize_error:
-                    logger.warning(f"Failed to normalize Spoonacular recipe {recipe.get('id')}: {normalize_error}")
-                    recipe['normalized_recipe'] = normalize_spoonacular_recipe_data({})
-            logger.info(f"Successfully retrieved {len(recipes)} recipes from Spoonacular (popularity search)")
-            return recipes
-        
-        logger.warning("Popularity search returned 0 recipes; falling back to random endpoint.")
-    except requests.exceptions.RequestException as e:
-        logger.error(f"Error fetching recipes from Spoonacular popularity endpoint: {e}")
-        if hasattr(e, 'response') and e.response is not None:
-            logger.error(f"Response status: {e.response.status_code}")
-            logger.error(f"Response body: {e.response.text}")
-        logger.warning("Falling back to random endpoint due to error.")
-    except Exception as e:
-        logger.error(f"Unexpected error while using Spoonacular popularity endpoint: {e}")
-        logger.warning("Falling back to random endpoint due to error.")
-    
-    # Fallback: use random endpoint if popularity search fails
-    random_url = "https://api.spoonacular.com/recipes/random"
-    random_params = {
-        'apiKey': api_key,
-        'number': number,
-        'tags': 'main course,dessert'  # Popular meal types
-    }
-    
-    try:
-        logger.info(f"Fetching {number} recipes from Spoonacular (fallback random endpoint)...")
-        response = requests.get(random_url, params=random_params, timeout=30)
-        response.raise_for_status()
-        
-        data = response.json()
-        if isinstance(data, dict) and data.get('status') and data.get('status') != 'success':
-            logger.warning(f"Spoonacular random endpoint status='{data.get('status')}' message='{data.get('message', '')}'")
-        recipes = data.get('recipes') or []
-        
-        if recipes:
-            ensure_instructions(recipes)
-            for recipe in recipes:
-                try:
-                    recipe['normalized_recipe'] = normalize_spoonacular_recipe_data(recipe)
-                except Exception as normalize_error:
-                    logger.warning(f"Failed to normalize Spoonacular random recipe {recipe.get('id')}: {normalize_error}")
-                    recipe['normalized_recipe'] = normalize_spoonacular_recipe_data({})
-            logger.info(f"Successfully retrieved {len(recipes)} recipes from Spoonacular (random endpoint)")
-        else:
-            logger.warning("Random endpoint returned 0 recipes.")
-        
+        recipes = response.json().get(key) or []
+        ensure_instructions(recipes)
+        for recipe in recipes:
+            try:
+                recipe['normalized_recipe'] = normalize_spoonacular_recipe_data(recipe)
+            except Exception as e:
+                logger.warning(f"Failed to normalize Spoonacular recipe {recipe.get('id')}: {e}")
+                recipe['normalized_recipe'] = normalize_spoonacular_recipe_data({})
+        logger.info(f"Retrieved {len(recipes)} recipes from Spoonacular {endpoint}")
         return recipes
-        
-    except requests.exceptions.RequestException as e:
-        logger.error(f"Error fetching recipes from Spoonacular random endpoint: {e}")
-        if hasattr(e, 'response') and e.response is not None:
-            logger.error(f"Response status: {e.response.status_code}")
-            logger.error(f"Response body: {e.response.text}")
-        raise
-    except Exception as e:
-        logger.error(f"Unexpected error while using Spoonacular random endpoint: {e}")
-        raise
 
-if __name__ == "__main__":
-    url = "https://www.allrecipes.com/recipe/279394/air-fryer-prosciutto-and-mozzarella-grilled-cheese/"
-    recipe = recipe_from_url(url)
-    print(json.dumps(recipe, indent=2))
-    # output:
-    #    {
-    #   "author": "France C",
-    #   "canonical_url": "https://www.allrecipes.com/recipe/279394/air-fryer-prosciutto-and-mozzarella-grilled-cheese/",
-    #   "category": "Lunch",
-    #   "cook_time": 10,
-    #   "cuisine": "American,Italian,Fusion",
-    #   "description": "Make a crispy, golden mozzarella and prosciutto grilled cheese sandwich in the air fryer in just 8 minutes!",
-    #   "host": "allrecipes.com",
-    #   "image": "https://www.allrecipes.com/thmb/ZhtFpBmudbTrKVTjQBIJOvLg1dM=/1500x0/filters:no_upscale():max_bytes(150000):strip_icc()/279394-air-fryer-prosciutto-and-mozzarella-grilled-cheese-GOLDMAN-R311232-4x3-3495-2ffa3cf08e45407a8f981f2155b1191d.jpg",
-    #   "ingredient_groups": [
-    #     {
-    #       "ingredients": [
-    #         "2 tablespoons unsalted butter, softened",
-    #         "2 slices sourdough bread",
-    #         "2 ounces prosciutto",
-    #         "3 ounces fresh mozzarella, cut into 1/4-inch slices"
-    #       ],
-    #       "purpose": null
-    #     }
-    #   ],
-    #   "ingredients": [
-    #     "2 tablespoons unsalted butter, softened",
-    #     "2 slices sourdough bread",
-    #     "2 ounces prosciutto",
-    #     "3 ounces fresh mozzarella, cut into 1/4-inch slices"
-    #   ],
-    #   "instructions": "Preheat the oven to 360 degrees F (180 degrees C).\nButter one side of a slice of bread and place it on a plate, buttered side down. Evenly top with prosciutto and mozzarella slices. Butter the second slice of bread and place on top, keeping the buttered side facing out.\nPlace in the air fryer and cook until lightly browned and toasted, about 8 minutes.",
-    #   "instructions_list": [
-    #     "Preheat the oven to 360 degrees F (180 degrees C).",
-    #     "Butter one side of a slice of bread and place it on a plate, buttered side down. Evenly top with prosciutto and mozzarella slices. Butter the second slice of bread and place on top, keeping the buttered side facing out.",
-    #     "Place in the air fryer and cook until lightly browned and toasted, about 8 minutes."
-    #   ],
-    #   "language": "en",
-    #   "nutrients": {
-    #     "calories": "774 kcal",
-    #     "carbohydrateContent": "31 g",
-    #     "cholesterolContent": "165 mg",
-    #     "fiberContent": "1 g",
-    #     "proteinContent": "38 g",
-    #     "saturatedFatContent": "30 g",
-    #     "sodiumContent": "1952 mg",
-    #     "sugarContent": "2 g",
-    #     "fatContent": "55 g",
-    #     "unsaturatedFatContent": "0 g"
-    #   },
-    #   "prep_time": 5,
-    #   "ratings": 5.0,
-    #   "ratings_count": 3,
-    #   "site_name": "Allrecipes",
-    #   "title": "Air Fryer Prosciutto and Mozzarella Grilled Cheese",
-    #   "total_time": 15,
-    #   "yields": "1 serving"
-    # }
+    # Primary: complexSearch sorted by popularity (most appropriate for trending)
+    try:
+        recipes = fetch('complexSearch', {
+            'sort': 'popularity',
+            'sortDirection': 'desc',
+            'addRecipeInformation': True,
+            'fillIngredients': True,
+        }, 'results')
+        if recipes:
+            return recipes
+        logger.warning("Popularity search returned 0 recipes; falling back to random endpoint.")
+    except Exception as e:
+        logger.error(f"Spoonacular popularity search failed, falling back to random endpoint: {e}")
+
+    # Fallback: random endpoint
+    return fetch('random', {'tags': 'main course,dessert'}, 'recipes')

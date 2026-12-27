@@ -6,6 +6,11 @@ from drf_spectacular.utils import extend_schema
 from .models import DietaryPreference, DietaryRestriction, DietSuggestion, IngredientSuggestion
 
 
+def _name_from(data):
+	name = data.get('name') if isinstance(data, dict) else None
+	return name if isinstance(name, str) and len(name) <= 150 else None
+
+
 @extend_schema(
 	methods=['GET'],
 	responses={200: {'description': 'List of dietary preferences'}}
@@ -33,7 +38,7 @@ def pref_list_create(request):
 		return Response({'preferences': data})
 
 	# POST
-	name = request.data.get('name')
+	name = _name_from(request.data)
 	if not name:
 		return Response({'error': 'Missing "name"'}, status=400)
 
@@ -87,7 +92,7 @@ def rest_list_create(request):
 		data = [{'id': r.id, 'name': r.name} for r in rests]
 		return Response({'restrictions': data})
 
-	name = request.data.get('name')
+	name = _name_from(request.data)
 	if not name:
 		return Response({'error': 'Missing "name"'}, status=400)
 

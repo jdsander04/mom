@@ -1,11 +1,22 @@
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
-from core.authentication import BearerTokenAuthentication
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema
 from datetime import datetime
 from .models import MealPlan
 from .serializers import MealPlanSerializer
+
+MEAL_FIELDS = ('breakfast', 'lunch', 'dinner', 'snacks')
+
+
+def _meals_from(data):
+    """Return the meal lists present in the body, or None if the body is invalid."""
+    if not isinstance(data, dict):
+        return None
+    meals = {key: data[key] for key in MEAL_FIELDS if key in data}
+    if not all(isinstance(value, list) for value in meals.values()):
+        return None
+    return meals
 
 @extend_schema(
     methods=['GET'],
@@ -19,7 +30,6 @@ from .serializers import MealPlanSerializer
 )
 @api_view(['GET', 'DELETE'])
 @permission_classes([IsAuthenticated])
-@authentication_classes([BearerTokenAuthentication])
 def meal_plan_list(request, userid):
     if request.method == 'GET':
         meal_plans = MealPlan.objects.filter(user=request.user)
@@ -71,47 +81,33 @@ def meal_plan_list(request, userid):
 )
 @api_view(['GET', 'POST', 'PATCH', 'DELETE'])
 @permission_classes([IsAuthenticated])
-@authentication_classes([BearerTokenAuthentication])
 def meal_plan_detail(request, userid, date):
+    try:
+        day = datetime.strptime(date, '%Y-%m-%d').date()
+    except ValueError:
+        return Response({'error': 'Invalid date, expected YYYY-MM-DD'}, status=400)
+
+    if request.method in ('POST', 'PATCH'):
+        meals = _meals_from(request.data)
+        if meals is None:
+            return Response({'error': 'Invalid data'}, status=400)
+
+    if request.method == 'POST':
+        meal_plan, _ = MealPlan.objects.update_or_create(user=request.user, date=day, defaults=meals)
+        return Response(MealPlanSerializer(meal_plan).data, status=201)
+
+    meal_plan = MealPlan.objects.filter(user=request.user, date=day).first()
+    if meal_plan is None:
+        return Response({'error': 'Meal plan not found'}, status=404)
+
     if request.method == 'GET':
-        try:
-            meal_plan = MealPlan.objects.get(user=request.user, date=date)
-            serializer = MealPlanSerializer(meal_plan)
-            return Response(serializer.data)
-        except MealPlan.DoesNotExist:
-            return Response({'error': 'Meal plan not found'}, status=404)
-    
-    elif request.method == 'POST':
-        meal_plan, created = MealPlan.objects.get_or_create(
-            user=request.user, 
-            date=datetime.strptime(date, '%Y-%m-%d').date(),
-            defaults=request.data
-        )
-        if not created:
-            for key, value in request.data.items():
-                if hasattr(meal_plan, key):
-                    setattr(meal_plan, key, value)
-            meal_plan.save()
-        
-        serializer = MealPlanSerializer(meal_plan)
-        return Response(serializer.data, status=201)
-    
-    elif request.method == 'PATCH':
-        try:
-            meal_plan = MealPlan.objects.get(user=request.user, date=date)
-        except MealPlan.DoesNotExist:
-            return Response({'error': 'Meal plan not found'}, status=404)
-            
-        serializer = MealPlanSerializer(meal_plan, data=request.data, partial=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response({'message': f'Meal plan for {date} updated'})
-        return Response({'error': 'Invalid data'}, status=400)
-    
-    elif request.method == 'DELETE':
-        try:
-            meal_plan = MealPlan.objects.get(user=request.user, date=date)
-            meal_plan.delete()
-            return Response({'message': f'Meal plan for {date} deleted'})
-        except MealPlan.DoesNotExist:
-            return Response({'error': 'Meal plan not found'}, status=404)
+        return Response(MealPlanSerializer(meal_plan).data)
+
+    if request.method == 'PATCH':
+        for key, value in meals.items():
+            setattr(meal_plan, key, value)
+        meal_plan.save()
+        return Response({'message': f'Meal plan for {date} updated'})
+
+    meal_plan.delete()
+    return Response({'message': f'Meal plan for {date} deleted'})

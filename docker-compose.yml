@@ -27,6 +27,19 @@ services:
       - redis
       - backend
 
+  celery-beat:
+    build: ./backend
+    container_name: celery-beat
+    command: celery -A core beat --loglevel=info
+    volumes:
+      - ./backend:/app
+    env_file:
+      - ./backend/.env
+    depends_on:
+      - db
+      - redis
+      - backend
+
   frontend:
     build: ./frontend
     container_name: react-frontend

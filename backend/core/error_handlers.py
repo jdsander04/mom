@@ -3,7 +3,9 @@ Centralized error handling utilities for robust API error responses.
 """
 from rest_framework.response import Response
 from rest_framework import status
-from django.core.exceptions import ValidationError
+from rest_framework.exceptions import APIException
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import Http404
 from django.db import IntegrityError
 import logging
 
@@ -192,6 +194,8 @@ def safe_api_call(func):
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
+        except (APIException, Http404, PermissionDenied):
+            raise  # DRF turns these into the right 4xx response
         except ValidationError as e:
             logger.warning(f"Validation error in {func.__name__}: {e}")
             return handle_validation_error(e).to_response()

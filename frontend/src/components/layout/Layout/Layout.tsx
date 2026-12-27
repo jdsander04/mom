@@ -1,91 +1,62 @@
 import { useState } from 'react';
-import { Box } from '@mui/material';
+import type { ReactNode } from 'react';
+import { AppBar, Box, Container, Drawer, IconButton, Toolbar, Typography, useMediaQuery } from '@mui/material';
+import { useTheme } from '@mui/material/styles';
 import { useLocation } from 'react-router-dom';
-import { 
-  Home, 
-  MenuBook, 
-  ShoppingCart, 
-  CalendarMonth, 
-  HealthAndSafety,
-  History
-} from '@mui/icons-material';
+import { CalendarMonth, HealthAndSafety, History, Home, Menu, MenuBook, ShoppingCart } from '@mui/icons-material';
 import SideBar from '../SideBar';
 
-interface LayoutProps {
-  children: React.ReactNode;
-}
-
 const NAV_ITEMS = [
-  { label: 'Home Page', href: '/', icon: <Home /> },
+  { label: 'Home', href: '/', icon: <Home /> },
   { label: 'Recipe Library', href: '/recipes', icon: <MenuBook /> },
   { label: 'Cart', href: '/cart', icon: <ShoppingCart /> },
   { label: 'Meal Planner', href: '/planner', icon: <CalendarMonth /> },
-  { label: 'Health and budgeting', href: '/health', icon: <HealthAndSafety /> },
-  { label: 'Order History', href: '/order-history', icon: <History /> }
+  { label: 'Health and Budgeting', href: '/health', icon: <HealthAndSafety /> },
+  { label: 'Order History', href: '/order-history', icon: <History /> },
 ];
 
-const DEFAULT_CONTENT_STYLES = {
-  margin: '0 auto',
-  padding: '2rem',
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, 1fr)',
-  columnGap: '2rem',
-  rowGap: '1rem',
-  maxWidth: '1200px',
-  width: '1200px',
-  minWidth: '1200px'
-};
+const FULL_WIDTH_ROUTES = ['/cart', '/planner'];
 
-const FULL_WIDTH_CONTENT_STYLES = {
-  padding: 0,
-  width: '100%',
-  flex: 1
-};
+const DRAWER_WIDTH = 248;
+const COLLAPSED_WIDTH = 72;
 
-const ORDER_HISTORY_CONTENT_STYLES = {
-  margin: '0 auto',
-  padding: '2rem',
-  maxWidth: '1200px',
-  width: '100%',
-  boxSizing: 'border-box',
-  display: 'block'
-};
-
-const PLANNER_CONTENT_STYLES = {
-  margin: '0 auto',
-  padding: '2rem',
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, 1fr)',
-  columnGap: '2rem',
-  rowGap: '1rem',
-  maxWidth: '100%',
-  width: '100%',
-  boxSizing: 'border-box'
-};
-
-const Layout = ({ children }: LayoutProps) => {
-  const [isSidebarMinimized, setIsSidebarMinimized] = useState(false);
-  const location = useLocation();
-  const isCartPage = location.pathname === '/cart';
-  const isPlannerPage = location.pathname === '/planner';
-  const isOrderHistoryPage = location.pathname === '/order-history';
-
-  const getContentStyles = () => {
-    if (isCartPage) return FULL_WIDTH_CONTENT_STYLES;
-    if (isPlannerPage) return PLANNER_CONTENT_STYLES;
-    if (isOrderHistoryPage) return ORDER_HISTORY_CONTENT_STYLES;
-    return DEFAULT_CONTENT_STYLES;
-  };
+const Layout = ({ children }: { children: ReactNode }) => {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const { pathname } = useLocation();
+  const theme = useTheme();
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
+  const width = isDesktop && collapsed ? COLLAPSED_WIDTH : DRAWER_WIDTH;
+  const paper = { width, boxSizing: 'border-box', overflowX: 'hidden' } as const;
 
   return (
-    <Box sx={{ display: 'flex' }}>
-      <SideBar 
-        navItems={NAV_ITEMS} 
-        onToggle={setIsSidebarMinimized}
-        isMinimized={isSidebarMinimized}
-      />
-      <Box component="main" sx={getContentStyles()}>
-        {children}
+    <Box sx={{ display: 'flex', minHeight: '100vh' }}>
+      {isDesktop ? (
+        <Drawer variant="permanent" sx={{ width, flexShrink: 0, '& .MuiDrawer-paper': paper }}>
+          <SideBar navItems={NAV_ITEMS} collapsed={collapsed} onToggleCollapsed={() => setCollapsed((c) => !c)} />
+        </Drawer>
+      ) : (
+        <>
+          <AppBar position="fixed" sx={{ borderBottom: 1, borderColor: 'divider' }}>
+            <Toolbar variant="dense">
+              <IconButton edge="start" aria-label="Open navigation" onClick={() => setMobileOpen(true)} sx={{ mr: 1 }}>
+                <Menu />
+              </IconButton>
+              <Typography variant="h3" component="span">
+                {NAV_ITEMS.find((item) => item.href === pathname)?.label ?? 'Mom'}
+              </Typography>
+            </Toolbar>
+          </AppBar>
+          <Drawer open={mobileOpen} onClose={() => setMobileOpen(false)} sx={{ '& .MuiDrawer-paper': paper }}>
+            <SideBar navItems={NAV_ITEMS} onNavigate={() => setMobileOpen(false)} />
+          </Drawer>
+        </>
+      )}
+      <Box component="main" sx={{ flexGrow: 1, minWidth: 0 }}>
+        {!isDesktop && <Toolbar variant="dense" />}
+        <Container maxWidth={FULL_WIDTH_ROUTES.includes(pathname) ? false : 'lg'} sx={{ py: { xs: 2, md: 3 } }}>
+          {children}
+        </Container>
       </Box>
     </Box>
   );

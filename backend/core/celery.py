@@ -16,9 +16,8 @@ app.config_from_object('django.conf:settings', namespace='CELERY')
 # Load task modules from all registered Django apps.
 app.autodiscover_tasks()
 
-# Configure periodic tasks (Celery Beat schedule)
-# Note: With django-celery-beat, you can also manage schedules via Django admin
-# This is a fallback schedule that will be used if not configured in admin
+# Periodic tasks, run by the `celery beat` service. The database scheduler syncs
+# these entries into django-celery-beat on startup, so they show up in the admin.
 app.conf.beat_schedule = {
     'fetch-weekly-trending-recipes': {
         'task': 'recipes.tasks.fetch_weekly_trending_recipes',

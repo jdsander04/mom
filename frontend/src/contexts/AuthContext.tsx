@@ -1,8 +1,16 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { UNAUTHORIZED_EVENT } from '../services/api';
+
+export interface User {
+  id: number;
+  username: string;
+  email?: string;
+}
 
 interface AuthContextType {
   token: string | null;
-  user: any | null;
+  user: User | null;
   login: (username: string, password: string) => Promise<void>;
   signup: (username: string, password: string, email: string) => Promise<void>;
   logout: () => void;
@@ -23,138 +31,120 @@ function preloadImage(url: string): Promise<void> {
   });
 }
 
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
-  const [user, setUser] = useState<any | null>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('user') || 'null');
-    } catch {
-      return null;
-    }
+function storedUser(): User | null {
+  try {
+    return JSON.parse(localStorage.getItem('user') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+/** POSTs credentials to a login/signup endpoint; throws with the server's message on failure. */
+async function authenticate(path: string, body: object, label: string): Promise<{ token: string; user: User }> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+
+  if (!response.ok) {
+    let message = `${label} failed`;
+    try {
+      const error = await response.json();
+      message = error.message || message;
+    } catch {
+      message = `${label} failed (${response.status})`;
+    }
+    throw new Error(message);
+  }
+
+  return response.json();
+}
+
+export const AuthProvider = ({ children }: { children: ReactNode }) => {
+  const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
+  const [user, setUser] = useState<User | null>(storedUser);
+  const [avatarUrl, setAvatarUrlState] = useState<string | null>(null);
   const lastObjectUrlRef = useRef<string | null>(null);
 
-  const setAvatarObjectUrl = (url: string | null) => {
-    if (lastObjectUrlRef.current) {
-      URL.revokeObjectURL(lastObjectUrlRef.current);
-      lastObjectUrlRef.current = null;
-    }
-    if (url) lastObjectUrlRef.current = url;
-    setAvatarUrl(url);
-  };
+  const setAvatarUrl = useCallback((url: string | null) => {
+    if (lastObjectUrlRef.current) URL.revokeObjectURL(lastObjectUrlRef.current);
+    lastObjectUrlRef.current = url;
+    setAvatarUrlState(url);
+  }, []);
 
-  const refreshAvatar = async () => {
+  const refreshAvatar = useCallback(async () => {
     if (!token) return;
     try {
       const res = await fetch('/api/users/me/profile-image/file/', {
-        method: 'GET',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        setAvatarObjectUrl(null);
+        setAvatarUrl(null);
         return;
       }
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      try {
-        await preloadImage(objUrl);
-        setAvatarObjectUrl(objUrl);
-      } catch {
-        setAvatarObjectUrl(null);
-      }
-      if (user) {
-        // Keep raw URL in user for compatibility; actual display uses blob URL
-        const updated = { ...user };
-        setUser(updated);
-        localStorage.setItem('user', JSON.stringify(updated));
-      }
+      const objUrl = URL.createObjectURL(await res.blob());
+      await preloadImage(objUrl);
+      setAvatarUrl(objUrl);
     } catch {
-      setAvatarObjectUrl(null);
+      setAvatarUrl(null);
     }
-  };
+  }, [token, setAvatarUrl]);
 
+  // Loads the avatar on mount and whenever the user logs in.
   useEffect(() => {
-    // On mount, attempt to load avatar from API if logged in
-    if (token) {
-      refreshAvatar();
-    } else {
-      setAvatarObjectUrl(null);
-    }
-    return () => {
-      if (lastObjectUrlRef.current) URL.revokeObjectURL(lastObjectUrlRef.current);
-    };
-  }, [token]);
+    refreshAvatar();
+  }, [refreshAvatar]);
 
-  const login = async (username: string, password: string) => {
-    const response = await fetch('/api/auth/login/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-    
-    if (!response.ok) {
-      let errorMessage = 'Login failed';
-      try {
-        const error = await response.json();
-        errorMessage = error.message || errorMessage;
-      } catch {
-        errorMessage = `Login failed (${response.status})`;
-      }
-      throw new Error(errorMessage);
-    }
-    
-    const data = await response.json();
-    setToken(data.token);
-    setUser(data.user);
+  const startSession = (data: { token: string; user: User }) => {
     localStorage.setItem('token', data.token);
     localStorage.setItem('user', JSON.stringify(data.user));
-    await refreshAvatar();
+    setToken(data.token);
+    setUser(data.user);
+  };
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    setToken(null);
+    setUser(null);
+    setAvatarUrl(null);
+  }, [setAvatarUrl]);
+
+  useEffect(() => {
+    window.addEventListener(UNAUTHORIZED_EVENT, clearSession);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, clearSession);
+  }, [clearSession]);
+
+  const login = async (username: string, password: string) => {
+    startSession(await authenticate('/api/auth/login/', { username, password }, 'Login'));
   };
 
   const signup = async (username: string, password: string, email: string) => {
-    const response = await fetch('/api/auth/signup/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, email })
-    });
-    
-    if (!response.ok) {
-      let errorMessage = 'Signup failed';
-      try {
-        const error = await response.json();
-        errorMessage = error.message || errorMessage;
-      } catch {
-        errorMessage = `Signup failed (${response.status})`;
-      }
-      throw new Error(errorMessage);
-    }
-    
-    const data = await response.json();
-    setToken(data.token);
-    setUser(data.user);
-    localStorage.setItem('token', data.token);
-    localStorage.setItem('user', JSON.stringify(data.user));
-    await refreshAvatar();
+    startSession(await authenticate('/api/auth/signup/', { username, password, email }, 'Signup'));
   };
 
   const logout = () => {
-    setToken(null);
-    setUser(null);
-    setAvatarObjectUrl(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
+    const current = localStorage.getItem('token');
+    if (current) {
+      // Best effort: the local session ends even if the server can't be reached.
+      fetch('/api/auth/logout/', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${current}` },
+        keepalive: true,
+      }).catch(() => {});
+    }
+    clearSession();
   };
 
-  const isAuthenticated = !!token;
-
   return (
-    <AuthContext.Provider value={{ token, user, login, signup, logout, isAuthenticated, avatarUrl, refreshAvatar, setAvatarUrl: setAvatarObjectUrl }}>
+    <AuthContext.Provider value={{ token, user, login, signup, logout, isAuthenticated: !!token, avatarUrl, refreshAvatar, setAvatarUrl }}>
       {children}
     </AuthContext.Provider>
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (context === undefined) {
