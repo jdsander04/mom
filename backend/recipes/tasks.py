@@ -154,7 +154,10 @@ def fetch_weekly_trending_recipes(self):
         
         # Fetch recipes from Spoonacular
         try:
-            recipes = fetch_trending_recipes_from_spoonacular(api_key, number=10)
+            recipes = fetch_trending_recipes_from_spoonacular(
+                api_key, number=10,
+                exclude_ids=set(TrendingRecipe.objects.values_list('spoonacular_id', flat=True)),
+            )
         except Exception as e:
             logger.error(f"TRENDING_TASK: Failed to fetch from Spoonacular: {e}")
             raise

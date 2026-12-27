@@ -640,16 +640,18 @@ def get_recipe_instructions_from_spoonacular(api_key, recipe_id):
         logger.warning(f"Could not fetch instructions for recipe {recipe_id}: {e}")
         return None
 
-def fetch_trending_recipes_from_spoonacular(api_key, number=10):
+def fetch_trending_recipes_from_spoonacular(api_key, number=10, exclude_ids=()):
     """
     Fetch trending/popular recipes from Spoonacular API.
     
-    Uses complexSearch sorted by popularity first (most appropriate for trending),
-    then falls back to random endpoint if the popularity search fails.
+    Spoonacular has no "trending this week" list, so this walks down complexSearch
+    sorted by popularity and takes the first recipes not shown before. Falls back
+    to the random endpoint if that search fails or has nothing new.
     
     Args:
         api_key: Spoonacular API key
         number: Number of recipes to retrieve (default: 10)
+        exclude_ids: Spoonacular ids already shown in earlier weeks
     
     Returns:
         List of recipe dictionaries with full details
@@ -665,14 +667,20 @@ def fetch_trending_recipes_from_spoonacular(api_key, number=10):
                     if steps:
                         recipe['analyzedInstructions'] = [{'steps': steps}]
     
-    def fetch(endpoint, params, key):
+    seen = set(exclude_ids)
+
+    def get_new(endpoint, params, key):
+        """One request: (unseen recipes, how many came back)."""
         response = requests.get(
             f"https://api.spoonacular.com/recipes/{endpoint}",
-            params={'apiKey': api_key, 'number': number, **params},
+            params={'apiKey': api_key, **params},
             timeout=30,
         )
         response.raise_for_status()
-        recipes = response.json().get(key) or []
+        found = response.json().get(key) or []
+        return [r for r in found if r.get('id') not in seen], len(found)
+
+    def finish(recipes, endpoint):
         ensure_instructions(recipes)
         for recipe in recipes:
             try:
@@ -683,19 +691,28 @@ def fetch_trending_recipes_from_spoonacular(api_key, number=10):
         logger.info(f"Retrieved {len(recipes)} recipes from Spoonacular {endpoint}")
         return recipes
 
-    # Primary: complexSearch sorted by popularity (most appropriate for trending)
+    # Primary: the most popular recipes we haven't shown yet
     try:
-        recipes = fetch('complexSearch', {
-            'sort': 'popularity',
-            'sortDirection': 'desc',
-            'addRecipeInformation': True,
-            'fillIngredients': True,
-        }, 'results')
+        recipes = []
+        for offset in range(0, 1000, 100):  # 900 is Spoonacular's largest offset
+            new, returned = get_new('complexSearch', {
+                'sort': 'popularity',
+                'sortDirection': 'desc',
+                'addRecipeInformation': True,
+                'fillIngredients': True,
+                'instructionsRequired': True,
+                'number': 100,
+                'offset': offset,
+            }, 'results')
+            recipes += new[:number - len(recipes)]
+            if len(recipes) >= number or returned < 100:
+                break
         if recipes:
-            return recipes
-        logger.warning("Popularity search returned 0 recipes; falling back to random endpoint.")
+            return finish(recipes, 'complexSearch')
+        logger.warning("Popularity search had nothing new; falling back to random endpoint.")
     except Exception as e:
         logger.error(f"Spoonacular popularity search failed, falling back to random endpoint: {e}")
 
     # Fallback: random endpoint
-    return fetch('random', {'tags': 'main course,dessert'}, 'recipes')
+    new, _ = get_new('random', {'tags': 'main course,dessert', 'number': number}, 'recipes')
+    return finish(new, 'random')

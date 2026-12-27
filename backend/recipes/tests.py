@@ -1,13 +1,13 @@
 from unittest.mock import MagicMock, patch
 
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
 from cart.models import Cart, CartItem, CartRecipe
 from users.models import User
 from .models import Recipe
-from .services import extracted_contents, is_public_url, recipe_from_url, replace_ingredients
+from .services import extracted_contents, fetch_trending_recipes_from_spoonacular, is_public_url, recipe_from_url, replace_ingredients
 from .tasks import process_llm_recipe_extraction
 
 
@@ -104,3 +104,16 @@ class SearchTests(APITestCase):
         self.client.force_authenticate(user)
         results = self.client.get('/api/recipes/search/?q=pan').json()['results']
         self.assertEqual([r['name'] for r in results], ['Pancakes'])
+
+
+class TrendingFetchTests(SimpleTestCase):
+    def test_skips_recipes_shown_in_earlier_weeks(self):
+        def page(url, params, timeout):
+            start = params['offset']
+            results = [{'id': i, 'title': str(i), 'analyzedInstructions': [{'steps': []}]}
+                       for i in range(start, start + 100)]
+            return MagicMock(json=lambda: {'results': results})
+
+        with patch('recipes.services.requests.get', side_effect=page):
+            recipes = fetch_trending_recipes_from_spoonacular('key', 3, exclude_ids=set(range(101)))
+        self.assertEqual([r['id'] for r in recipes], [101, 102, 103])
