@@ -44,5 +44,6 @@ podman exec django-backend-prod python manage.py init_minio_bucket
 for url in http://127.0.0.1:8081/ http://127.0.0.1:8081/api/schema/; do
   curl -fsS --retry 15 --retry-delay 2 --retry-all-errors -o /dev/null "$url"
 done
-podman image prune -f >/dev/null
+# Tidying up must not fail a deploy that is already serving.
+podman image prune -f >/dev/null || echo "Image prune failed; continuing"
 echo "Deployed $(git rev-parse --short HEAD)"

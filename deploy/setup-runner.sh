@@ -20,6 +20,8 @@ After=network-online.target
 WorkingDirectory=$dir
 ExecStart=$dir/run.sh
 Restart=always
+# Restarting the runner must not take the containers it started with it.
+KillMode=process
 
 [Install]
 WantedBy=default.target

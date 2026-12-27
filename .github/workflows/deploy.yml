@@ -54,3 +54,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./deploy/deploy.sh
+        env:
+          # The runner kills anything a job leaves running unless this is cleared; the stack must stay up.
+          RUNNER_TRACKING_ID: ''
