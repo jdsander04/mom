@@ -15,6 +15,7 @@ export interface Nutrition {
 
 interface Props {
   imageUrl?: string;
+  imageTransitionName?: string;
   nutrition?: Nutrition;
   ingredients?: Array<{ name: string; quantity: number; unit: string; original_text?: string }> | string[];
   instructions?: string[];
@@ -33,7 +34,7 @@ const NUTRITION_ROWS: Array<[keyof Nutrition, string]> = [
   ['protein', 'g protein'],
 ];
 
-const RecipeDetails = ({ imageUrl, nutrition, ingredients = [], instructions = [] }: Props) => {
+const RecipeDetails = ({ imageUrl, imageTransitionName, nutrition, ingredients = [], instructions = [] }: Props) => {
   const rows = NUTRITION_ROWS.filter(([key]) => (nutrition?.[key] ?? 0) > 0);
 
   return (
@@ -41,7 +42,7 @@ const RecipeDetails = ({ imageUrl, nutrition, ingredients = [], instructions = [
       {(imageUrl || rows.length > 0) && (
         <Box sx={{ width: { xs: '100%', md: 220 }, flexShrink: 0 }}>
           {imageUrl && (
-            <Box component="img" src={imageUrl} alt="" sx={{ width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 1, display: 'block' }} />
+            <Box component="img" src={imageUrl} alt="" sx={{ width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 1, display: 'block', viewTransitionName: imageTransitionName, viewTransitionClass: 'recipe-image' }} />
           )}
           {rows.length > 0 && (
             <Box sx={{ mt: imageUrl ? 2 : 0, color: 'text.secondary', typography: 'body2' }}>

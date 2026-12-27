@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Box, Button, ButtonBase, Card, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogContentText,
-  DialogTitle, IconButton, Menu, MenuItem, Tooltip, Typography,
+  DialogTitle, GlobalStyles, IconButton, Menu, MenuItem, Tooltip, Typography,
 } from '@mui/material';
 import {
   AddShoppingCart, Check, ExpandMore, Favorite, FavoriteBorder, MoreVert, OutdoorGrill, RemoveShoppingCart,
@@ -42,6 +43,15 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
   const servings = inCart ? clampServings(inCart.serving_size || 1) : localServings;
   const calories = getCalories(recipe);
   const panelId = `recipe-${recipe.id}-panel`;
+  // The thumbnail and the large photo share a transition name, so one grows into the other.
+  const morphs = variant === 'expanded' && !!recipe.image_url && 'startViewTransition' in document
+    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const imageName = morphs ? `recipe-image-${recipe.id}` : undefined;
+
+  const toggleOpen = () => {
+    if (!morphs) return setOpen(!open);
+    document.startViewTransition(() => flushSync(() => setOpen(!open)));
+  };
 
   useEffect(() => {
     if (!initialOpen) return;
@@ -120,22 +130,23 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
     <Card ref={cardRef}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, pr: 1 }}>
         <ButtonBase
-          onClick={() => setOpen(!open)}
+          onClick={toggleOpen}
           aria-expanded={open}
           aria-controls={panelId}
           sx={{ flex: '1 1 260px', minWidth: 0, justifyContent: 'flex-start', gap: 1.5, p: 1.5, textAlign: 'left', font: 'inherit' }}
         >
           <ExpandMore sx={{ color: 'text.secondary', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
-          {variant === 'expanded' && (
+          {variant === 'expanded' && !(open && recipe.image_url) && (
             recipe.image_url ? (
-              <Box component="img" src={recipe.image_url} alt="" sx={{ width: 72, height: 72, borderRadius: 1, objectFit: 'cover', flexShrink: 0 }} />
+              <Box component="img" src={recipe.image_url} alt="" sx={{ width: 72, height: 72, borderRadius: 1, objectFit: 'cover', flexShrink: 0, viewTransitionName: imageName, viewTransitionClass: 'recipe-image' }} />
             ) : (
               <Box sx={{ width: 72, height: 72, borderRadius: 1, bgcolor: 'action.hover', color: 'text.disabled', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Restaurant />
               </Box>
             )
           )}
-          <Box sx={{ minWidth: 0 }}>
+          {/* Named so it slides over rather than cross-fading when the thumbnail leaves */}
+          <Box sx={{ minWidth: 0, viewTransitionName: morphs ? `recipe-title-${recipe.id}` : undefined }}>
             <Typography variant="h3" component="span" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{recipe.name}</Typography>
             {meta && <Typography variant="body2" color="text.secondary">{meta}</Typography>}
             {(!!recipe.tags?.length || !!recipe.warnings?.length) && (
@@ -178,7 +189,12 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
         <MenuItem onClick={fromMenu(() => setConfirmDelete(true))}>Delete recipe</MenuItem>
       </Menu>
 
-      <Collapse in={open} id={panelId} unmountOnExit>
+      {morphs && (
+        <GlobalStyles styles={{ '::view-transition-old(*.recipe-image), ::view-transition-new(*.recipe-image)': { height: '100%', objectFit: 'cover' } }} />
+      )}
+
+      {/* The view transition animates the change itself, so the panel must not also slide. */}
+      <Collapse in={open} id={panelId} unmountOnExit timeout={morphs ? 0 : 'auto'}>
         <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider', display: 'flex', flexDirection: 'column', gap: 2 }}>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
             <Button variant="contained" startIcon={<OutdoorGrill />} onClick={() => setCooking(true)}>Start cooking</Button>
@@ -188,6 +204,7 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
           <RecipeWarnings warnings={recipe.warnings} />
           <RecipeDetails
             imageUrl={recipe.image_url}
+            imageTransitionName={open ? imageName : undefined}
             ingredients={formatIngredients(recipe)}
             instructions={formatSteps(recipe)}
             nutrition={getNutrition(recipe)}
