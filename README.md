@@ -4,7 +4,7 @@ Mom is a comprehensive application designed to streamline recipe management, mea
 
 # Deployment
 
-Mom is currently self hosted and accessable at [mom.js-tiles.dev](https://mom.js-tiles.dev)
+Mom is currently self hosted and accessable at [mom.joelsander.dev](https://mom.joelsander.dev)
 
 Exposed using cloudflared and containerized using podman
 
@@ -25,7 +25,7 @@ Exposed using cloudflared and containerized using podman
 1. In Mom, open **Profile** and create an API key. It is shown once.
 2. Add the server to Claude Code, replacing `<key>`:
    ```bash
-   claude mcp add --transport http mom https://mom.js-tiles.dev/mcp --header "Authorization: Bearer <key>"
+   claude mcp add --transport http mom https://mom.joelsander.dev/mcp --header "Authorization: Bearer <key>"
    ```
    For the development stack, use `http://localhost:8100/mcp`.
 
@@ -94,7 +94,7 @@ Services: backend (8000), frontend (5173), MCP server (8100, local only), Postgr
 ./run_prod_podman.sh
 ```
 
-This builds and starts `docker-compose.prod.yml`: nginx serves the frontend on port 8081 and proxies to Gunicorn, and `/mcp` to the MCP server. The MinIO console is only reachable from the host itself (127.0.0.1:9001). After an update that includes migrations, run `python manage.py migrate` in the backend container. Set the database password in `docker-compose.prod.yml` (it is left blank in the repository) to match `DB_PASSWORD` in `backend/.env`.
+This builds and starts `docker-compose.prod.yml`: nginx serves the frontend on port 8081 and proxies to Gunicorn, and `/mcp` to the MCP server. The MinIO console is only reachable from the host itself (127.0.0.1:9001). After an update that includes migrations, run `python manage.py migrate` in the backend container. The database password comes from `DB_PASSWORD` in `backend/.env`.
 
 ## Tests
 
@@ -120,3 +120,7 @@ Swagger UI is served by the backend at `/api/docs/`. A Postman collection (`Mom 
 3. Make your changes and commit them with descriptive messages.
 4. Push your changes to your fork.
 5. Search for existing issues or open a new pull request.
+
+## Continuous deployment
+
+A push to `main` runs the tests on GitHub, then deploys on the server's self-hosted runner with `deploy/deploy.sh` (backs up the database, rebuilds, restarts, migrates). The server keeps the app's secrets in `~/.config/mom/backend.env` and database backups in `~/mom-backups`. Register a runner with `deploy/setup-runner.sh <token>`. The Cloudflare tunnel is the server's own `cloudflared` service, pointing at port 8081.

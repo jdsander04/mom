@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Build and (re)start the production stack on this machine. Run from a checkout.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ENV_FILE=${MOM_ENV_FILE:-$HOME/.config/mom/backend.env}
+BACKUPS=${MOM_BACKUP_DIR:-$HOME/mom-backups}
+[ -f "$ENV_FILE" ] || { echo "Missing $ENV_FILE (copy example.env and fill it in)"; exit 1; }
+install -m 600 "$ENV_FILE" backend/.env
+
+# -p mom keeps the same volumes (and data) whatever directory the checkout is in.
+compose() { podman-compose -p mom --env-file backend/.env -f docker-compose.prod.yml "$@"; }
+
+wait_for_db() {
+  for _ in $(seq 30); do
+    podman exec postgres-db-prod pg_isready -U postgres_user >/dev/null 2>&1 && return
+    sleep 2
+  done
+  echo "Database did not become ready"; return 1
+}
+
+# Build first, so a broken build leaves the running site alone.
+compose build
+
+if podman volume exists mom_postgres_data_prod; then
+  mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS"
+  compose up -d db
+  wait_for_db
+  backup="$BACKUPS/mom-$(date +%Y%m%d-%H%M%S).sql.gz"
+  podman exec postgres-db-prod pg_dump -U postgres_user postgres | gzip > "$backup"
+  echo "Database backed up to $backup"
+  ls -t "$BACKUPS"/mom-*.sql.gz | tail -n +11 | xargs -r rm --
+fi
+
+compose down || true
+compose up -d
+wait_for_db
+podman exec django-backend-prod python manage.py migrate --noinput
+# The static volume keeps its old contents across images, so refresh it.
+podman exec django-backend-prod python manage.py collectstatic --noinput
+podman exec django-backend-prod python manage.py init_minio_bucket
+
+# Fail the deploy unless the site and the API both answer through nginx.
+for url in http://127.0.0.1:8081/ http://127.0.0.1:8081/api/schema/; do
+  curl -fsS --retry 15 --retry-delay 2 --retry-all-errors -o /dev/null "$url"
+done
+podman image prune -f >/dev/null
+echo "Deployed $(git rev-parse --short HEAD)"

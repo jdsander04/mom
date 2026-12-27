@@ -10,6 +10,9 @@ services:
       # - media_volume:/app/media:Z
     env_file:
       - ./backend/.env
+    environment:
+      DEBUG: "False"
+      FRONTEND_URL: https://mom.joelsander.dev
     depends_on:
       - db
       - redis
@@ -24,6 +27,9 @@ services:
     command: celery -A core worker --loglevel=info
     env_file:
       - ./backend/.env
+    environment:
+      DEBUG: "False"
+      FRONTEND_URL: https://mom.joelsander.dev
     depends_on:
       - db
       - redis
@@ -38,6 +44,9 @@ services:
     command: celery -A core beat --loglevel=info
     env_file:
       - ./backend/.env
+    environment:
+      DEBUG: "False"
+      FRONTEND_URL: https://mom.joelsander.dev
     depends_on:
       - db
       - redis
@@ -50,7 +59,7 @@ services:
     environment:
       MOM_API_URL: http://backend:8000
       # Host headers accepted on /mcp; add yours if you reach the app by another name
-      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mom.js-tiles.dev,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mom.joelsander.dev,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
     depends_on:
       - backend
     restart: always
@@ -71,19 +80,19 @@ services:
     restart: always
 
   db:
-    image: postgres:15
+    image: docker.io/library/postgres:15
     container_name: postgres-db-prod
     restart: always
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: postgres_user
-      POSTGRES_PASSWORD: 
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
       - postgres_data_prod:/var/lib/postgresql/data:Z
     # No ports exposed
 
   redis:
-    image: redis:7-alpine
+    image: docker.io/library/redis:7-alpine
     container_name: redis-prod
     restart: always
     volumes:
@@ -91,7 +100,7 @@ services:
     # No ports exposed
 
   minio:
-    image: minio/minio
+    image: docker.io/minio/minio
     container_name: minio-prod
     command: server /data --console-address ":9001"
     ports:

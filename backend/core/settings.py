@@ -205,7 +205,7 @@ CSRF_TRUSTED_ORIGINS = [
     'http://127.0.0.1:5173',
     'http://localhost:8081',
     'http://127.0.0.1:8081',
-    'https://mom.js-tiles.dev'
+    'https://mom.joelsander.dev'
 ]
 
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

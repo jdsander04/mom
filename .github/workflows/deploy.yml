@@ -1,0 +1,56 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: mom
+          POSTGRES_PASSWORD: mom
+          POSTGRES_DB: mom
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      SECRET_KEY: ci-only
+      DB_NAME: mom
+      DB_USER: mom
+      DB_PASSWORD: mom
+      DB_HOST: localhost
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Backend tests
+        run: pip install -r backend/requirements.txt && cd backend && python manage.py test --noinput
+      - name: MCP server tests
+        run: |
+          python -m venv /tmp/mcp && /tmp/mcp/bin/pip install -r mcp-server/requirements.txt
+          cd mcp-server && /tmp/mcp/bin/python -m unittest test_server
+      - name: Frontend lint and build
+        run: cd frontend && npm ci && npm run lint && npm run build
+
+  deploy:
+    needs: test
+    # The runner is a real machine and this repository is public: only ever deploy our own main.
+    if: github.repository == 'jdsander04/mom' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, mom-deploy]
+    concurrency:
+      group: deploy-del
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./deploy/deploy.sh
