@@ -7,6 +7,7 @@ from django.db import DatabaseError
 from decimal import Decimal, InvalidOperation
 from django.db import transaction
 import logging
+from users.household import data_user
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ class HealthSummaryView(APIView):
         nutrients = Nutrient.objects.all()
         try:
             try:
-                budget = Budget.objects.get(user=user)
+                budget = Budget.objects.get(user=data_user(user))
                 budget_data = BudgetSerializer(budget).data
             except Budget.DoesNotExist:
                 budget_data = {'weekly_budget': 0, 'spent': 0}
@@ -50,7 +51,7 @@ class NutritionTotalsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        user = request.user
+        user = data_user(request.user)
         try:
             totals = UserNutritionSnapshot.compute_for_user(user)
             # try saving a snapshot for history (non-fatal)
@@ -96,10 +97,10 @@ class BudgetRetrieveUpdateView(APIView):
 
     def get(self, request):
         try:
-            budget, _ = Budget.objects.get_or_create(user=request.user)
+            budget, _ = Budget.objects.get_or_create(user=data_user(request.user))
             # Update spent with actual weekly spending from order history
             data = BudgetSerializer(budget).data
-            data['spent'] = Budget.get_weekly_spent(request.user)
+            data['spent'] = Budget.get_weekly_spent(data_user(request.user))
             return Response(data)
         except DatabaseError:
             return Response(
@@ -111,7 +112,7 @@ class BudgetRetrieveUpdateView(APIView):
         # create or update
         data = request.data
         try:
-            budget, _ = Budget.objects.get_or_create(user=request.user)
+            budget, _ = Budget.objects.get_or_create(user=data_user(request.user))
         except DatabaseError:
             return Response(
                 {'detail': 'Database not ready. Please run migrations.'},
@@ -154,7 +155,7 @@ class AddSpentView(APIView):
         # Create or update the Budget record atomically
         try:
             with transaction.atomic():
-                budget, _ = Budget.objects.select_for_update().get_or_create(user=request.user)
+                budget, _ = Budget.objects.select_for_update().get_or_create(user=data_user(request.user))
                 # budget.spent is DecimalField; ensure Decimal arithmetic
                 current = budget.spent or Decimal('0')
                 budget.spent = current + amt

@@ -3,6 +3,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema
 from datetime import datetime
+from users.household import data_user
 from .models import MealPlan
 from .serializers import MealPlanSerializer
 
@@ -32,11 +33,11 @@ def _meals_from(data):
 @permission_classes([IsAuthenticated])
 def meal_plan_list(request, userid):
     if request.method == 'GET':
-        meal_plans = MealPlan.objects.filter(user=request.user)
+        meal_plans = MealPlan.objects.filter(user=data_user(request.user))
         serializer = MealPlanSerializer(meal_plans, many=True)
         return Response({'meal_plans': serializer.data})
     elif request.method == 'DELETE':
-        MealPlan.objects.filter(user=request.user).delete()
+        MealPlan.objects.filter(user=data_user(request.user)).delete()
         return Response({'message': 'All meal plans deleted successfully'})
 
 @extend_schema(
@@ -93,10 +94,10 @@ def meal_plan_detail(request, userid, date):
             return Response({'error': 'Invalid data'}, status=400)
 
     if request.method == 'POST':
-        meal_plan, _ = MealPlan.objects.update_or_create(user=request.user, date=day, defaults=meals)
+        meal_plan, _ = MealPlan.objects.update_or_create(user=data_user(request.user), date=day, defaults=meals)
         return Response(MealPlanSerializer(meal_plan).data, status=201)
 
-    meal_plan = MealPlan.objects.filter(user=request.user, date=day).first()
+    meal_plan = MealPlan.objects.filter(user=data_user(request.user), date=day).first()
     if meal_plan is None:
         return Response({'error': 'Meal plan not found'}, status=404)
 

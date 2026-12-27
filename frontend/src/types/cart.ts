@@ -16,3 +16,22 @@ export interface CartRecipe {
 export interface Cart {
   recipes: CartRecipe[];
 }
+
+export interface ShoppingItem {
+  name: string;
+  quantity: number;
+  unit: string;
+  aisle: string;
+  checked: boolean;
+  item_ids: number[];
+}
+
+export interface ShoppingList {
+  items: ShoppingItem[];
+  in_pantry: ShoppingItem[];
+}
+
+export interface PantryItem {
+  id: number;
+  name: string;
+}

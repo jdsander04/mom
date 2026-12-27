@@ -8,13 +8,14 @@ from io import BytesIO
 from PIL import Image, UnidentifiedImageError
 import logging
 from .serializers import ProfileImageUploadSerializer
+from core.authentication import NotApiKey
 from core.error_handlers import APIError, ErrorCodes, handle_file_upload_error
 
 logger = logging.getLogger(__name__)
 
 
 class ProfileImageView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, NotApiKey]
 
     def get(self, request):
         user = request.user
@@ -98,7 +99,7 @@ class ProfileImageView(APIView):
 
 
 class ProfileImageFileView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, NotApiKey]
 
     def get(self, request):
         user = request.user

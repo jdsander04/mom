@@ -40,6 +40,7 @@ function AppContent() {
           <Route path="/recipes" element={<RecipeLibrary />} />
           <Route path="/cart" element={<Cart />} />
           <Route path="/shop" element={<ShoppingList />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/pantry" element={<Pantry />} />
           <Route path="/planner" element={<MealPlanner />} />
           <Route path="/health" element={<Health />} />

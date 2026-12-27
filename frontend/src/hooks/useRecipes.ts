@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { Recipe } from '../types/recipe';
 import { apiService } from '../services/api';
 
@@ -9,6 +9,9 @@ interface UseRecipesReturn {
   loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
+  /** Apply a change the server has already accepted, without refetching everything. */
+  updateLocal: (id: number, changes: Partial<Recipe>) => void;
+  removeLocal: (id: number) => void;
 }
 
 export const useRecipes = (): UseRecipesReturn => {
@@ -18,32 +21,21 @@ export const useRecipes = (): UseRecipesReturn => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchRecipes = async () => {
+  const fetchRecipes = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      
-      // Get all recipes first
+
+      // The list endpoint has no ingredients or steps, so fetch every recipe
       const response = await apiService.getRecipes();
-      const allRecipePromises = response.recipes.map(recipe => apiService.getRecipe(recipe.id));
-      const allRecipes = await Promise.all(allRecipePromises);
-      
-      // Remove duplicates based on recipe ID
-      const uniqueRecipes = allRecipes.filter((recipe, index, self) => 
-        index === self.findIndex(r => r.id === recipe.id)
+      const allRecipes = await Promise.all(response.recipes.map((recipe) => apiService.getRecipe(recipe.id)));
+
+      // Remove duplicates, newest first
+      const sortedRecipes = [...new Map(allRecipes.map((r) => [r.id, r])).values()].sort(
+        (a, b) => new Date(b.date_added || 0).getTime() - new Date(a.date_added || 0).getTime(),
       );
-      
-      // Sort by date_added (newest first) for main recipe list
-      const sortedRecipes = uniqueRecipes.sort((a, b) => {
-        const dateA = new Date(a.date_added || 0).getTime();
-        const dateB = new Date(b.date_added || 0).getTime();
-        return dateB - dateA;
-      });
-      
-      // Set all recipes
+
       setRecipes(sortedRecipes);
-      
-      // Recent = newest five of what we already fetched
       setRecentRecipes(sortedRecipes.slice(0, 5));
       setTrendingRecipes(await apiService.getTrendingRecipes());
     } catch (err) {
@@ -52,10 +44,18 @@ export const useRecipes = (): UseRecipesReturn => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchRecipes();
+  }, [fetchRecipes]);
+
+  const updateLocal = useCallback((id: number, changes: Partial<Recipe>) => {
+    setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...changes } : r)));
+  }, []);
+
+  const removeLocal = useCallback((id: number) => {
+    setRecipes((prev) => prev.filter((r) => r.id !== id));
   }, []);
 
   return {
@@ -64,6 +64,8 @@ export const useRecipes = (): UseRecipesReturn => {
     recentRecipes,
     loading,
     error,
-    refetch: fetchRecipes
+    refetch: fetchRecipes,
+    updateLocal,
+    removeLocal,
   };
 };

@@ -1,235 +1,146 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Dialog, DialogTitle, DialogContent, DialogActions, Button, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import RecipeCard from '../common/RecipeCard';
 import RecipeDetails from '../common/RecipeAccordion/RecipeDetails';
-import styles from './HomePage.module.css';
+import type { Nutrition } from '../common/RecipeAccordion/RecipeDetails';
+import PageHeader from '../common/PageHeader';
+import EmptyState from '../common/EmptyState';
+import ErrorState from '../common/ErrorState';
+import LoadingState from '../common/LoadingState';
+import { useNotify } from '../common/notify';
 import { useRecipes } from '../../hooks/useRecipes';
-import { useAuth } from '../../contexts/AuthContext';
 import { apiService } from '../../services/api';
 import type { Recipe } from '../../types/recipe';
 
+const NUTRIENT_KEYS: Record<string, keyof Nutrition> = {
+  calories: 'calories',
+  fatContent: 'fat',
+  saturatedFatContent: 'saturatedFat',
+  unsaturatedFatContent: 'unsaturatedFat',
+  cholesterolContent: 'cholesterol',
+  sodiumContent: 'sodium',
+  carbohydrateContent: 'carbs',
+  fiberContent: 'fiber',
+  sugarContent: 'sugar',
+  proteinContent: 'protein',
+};
+
+const getCalories = (recipe: Recipe) =>
+  Math.round(recipe.nutrients.find((n) => n.macro.toLowerCase().includes('calorie'))?.mass ?? 0);
+
+const getNutrition = (recipe: Recipe) => {
+  const nutrition: Nutrition = {};
+  recipe.nutrients?.forEach(({ macro, mass }) => {
+    if (NUTRIENT_KEYS[macro]) nutrition[NUTRIENT_KEYS[macro]] = mass;
+  });
+  return nutrition;
+};
+
 const HomePage = () => {
   const navigate = useNavigate();
+  const notify = useNotify();
   const { trendingRecipes, recentRecipes, loading, error, refetch } = useRecipes();
-  const { user } = useAuth();
-  const [copyDialogOpen, setCopyDialogOpen] = useState(false);
-  const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
+  const [preview, setPreview] = useState<(Recipe & { warnings?: string[] }) | null>(null);
   const [copying, setCopying] = useState(false);
 
-  const handleRecipeClick = async (recipe: Recipe) => {
-    // Check if recipe belongs to current user
-    // Trending recipes (is_trending=true) always show the "Add to Library" dialog
-    const isOwnRecipe = recipe.user_id && user && recipe.user_id === user.id && !recipe.is_trending;
-
-    if (isOwnRecipe) {
-      // Navigate to recipe detail page if it's the user's own recipe
+  const openRecipe = async (recipe: Recipe) => {
+    // Anything that is not trending comes from this household's library.
+    if (!recipe.is_trending) {
       navigate(`/recipes?recipeId=${recipe.id}`);
-    } else {
-      // Fetch full recipe details and show preview dialog
-      // This handles both trending recipes and other users' recipes
-      try {
-        const fullRecipe = await apiService.getRecipe(recipe.id);
-        setSelectedRecipe(fullRecipe);
-        setCopyDialogOpen(true);
-      } catch (error) {
-        console.error('Failed to load recipe details:', error);
-        // Fallback to basic recipe info if fetch fails
-        setSelectedRecipe(recipe);
-        setCopyDialogOpen(true);
-      }
+      return;
+    }
+    try {
+      setPreview(await apiService.getRecipe(recipe.id));
+    } catch (err) {
+      console.error('Failed to load recipe details:', err);
+      setPreview(recipe);
     }
   };
 
-  const handleCopyRecipe = async () => {
-    if (!selectedRecipe) return;
-
+  const copyRecipe = async () => {
+    if (!preview) return;
     setCopying(true);
     try {
-      await apiService.copyRecipe(selectedRecipe.id);
-      setCopyDialogOpen(false);
-
-      // Refresh recipes to show the new copy
+      await apiService.copyRecipe(preview.id);
+      notify('Added to your library');
+      setPreview(null);
       refetch();
-    } catch (error) {
-      console.error('Failed to copy recipe:', error);
-      alert('Failed to add recipe to your library. Please try again.');
+    } catch (err) {
+      console.error('Failed to copy recipe:', err);
+      notify('Could not add the recipe to your library. Please try again.', 'error');
     } finally {
       setCopying(false);
-      setSelectedRecipe(null);
     }
   };
-
-  const handleCancelCopy = () => {
-    setCopyDialogOpen(false);
-    setSelectedRecipe(null);
-  };
-
-  // Helper function to extract calories from nutrients
-  const getCalories = (recipe: Recipe): number => {
-    const calorieNutrient = recipe.nutrients.find(n =>
-      n.macro.toLowerCase().includes('calorie')
-    );
-    if (calorieNutrient) {
-      return Math.round(calorieNutrient.mass);
-    }
-    // Return 0 if no calorie data found instead of random
-    return 0;
-  };
-
-  // Helper function to get servings from recipe data
-  const getServings = (recipe: Recipe): number => {
-    // Use the serves field if available
-    if (recipe.serves && recipe.serves > 0) {
-      return recipe.serves;
-    }
-    // Default to 1 if no serving information found
-    return 1;
-  };
-
-  // Helper function to format ingredients for RecipeDetails
-  const formatIngredients = (ingredients: Recipe['ingredients']) =>
-    ingredients?.map(ing => ing.original_text || `${ing.quantity} ${ing.unit} ${ing.name}`.trim()) || [];
-
-  // Helper function to format instructions for RecipeDetails
-  const formatInstructions = (steps: Recipe['steps']) =>
-    steps?.sort((a, b) => a.order - b.order).map(step => step.description) || [];
-
-  // Helper function to get nutrition data for RecipeDetails
-  const getNutritionData = (nutrients: Recipe['nutrients']) => {
-    const nutritionMap: { [key: string]: number } = {};
-
-    nutrients?.forEach(nutrient => {
-      const macro = nutrient.macro;
-      const mass = nutrient.mass;
-
-      // Map backend nutrient names to frontend nutrition interface
-      switch (macro) {
-        case 'calories':
-          nutritionMap.calories = mass;
-          break;
-        case 'fatContent':
-          nutritionMap.fat = mass;
-          break;
-        case 'saturatedFatContent':
-          nutritionMap.saturatedFat = mass;
-          break;
-        case 'unsaturatedFatContent':
-          nutritionMap.unsaturatedFat = mass;
-          break;
-        case 'cholesterolContent':
-          nutritionMap.cholesterol = mass;
-          break;
-        case 'sodiumContent':
-          nutritionMap.sodium = mass;
-          break;
-        case 'carbohydrateContent':
-          nutritionMap.carbs = mass;
-          break;
-        case 'fiberContent':
-          nutritionMap.fiber = mass;
-          break;
-        case 'sugarContent':
-          nutritionMap.sugar = mass;
-          break;
-        case 'proteinContent':
-          nutritionMap.protein = mass;
-          break;
-      }
-    });
-
-    return nutritionMap;
-  };
-
-  if (loading) {
-    return (
-      <div className={styles.loadingContainer}>
-        <h1>Loading recipes...</h1>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className={styles.errorContainer}>
-        <h1>Error loading recipes</h1>
-        <p>{error}</p>
-        <button onClick={refetch}>Try Again</button>
-      </div>
-    );
-  }
 
   const sections = [
-    { title: "Trending Recipes", recipes: trendingRecipes },
-    { title: "Recent Recipes", recipes: recentRecipes }
+    { title: 'Recent recipes', recipes: recentRecipes, empty: 'Recipes you add to your library appear here.' },
+    { title: 'Trending recipes', recipes: trendingRecipes, empty: 'Nothing trending yet. This list updates weekly.' },
   ];
 
-  return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-      {sections.map((section) => [
-        <h1 key={`${section.title}-title`} className={styles.pageTitle}>
-          {section.title}
-        </h1>,
-        ...(section.recipes.length === 0
-          ? [
-            <p key={`${section.title}-empty`} className={styles.emptyDescription}>
-              {section.title === "Trending Recipes"
-                ? "No trending recipes available at the moment. Trending recipes are updated weekly from popular recipe sources."
-                : "No recent recipes available. Recent recipes appear here as you add them to your library."}
-            </p>
-          ]
-          : section.recipes.map((recipe) => (
-            <RecipeCard
-              key={recipe.id}
-              title={recipe.name}
-              subtitle={recipe.description}
-              image={recipe.image_url || ''}
-              calories={getCalories(recipe)}
-              servings={getServings(recipe)}
-              onClick={() => handleRecipeClick(recipe)}
-              sourceUrl={recipe.source_url}
-            />
-          ))
-        )
-      ])}
+  const content = () => {
+    if (loading) return <LoadingState label="Loading recipes…" />;
+    if (error) return <ErrorState title="Could not load recipes" message={error} onRetry={refetch} />;
+    return (
+      <Stack spacing={4}>
+        {sections.map((section) => (
+          <Box component="section" key={section.title}>
+            <Typography variant="h2" sx={{ mb: 2 }}>{section.title}</Typography>
+            {section.recipes.length === 0 ? (
+              <EmptyState title="No recipes" description={section.empty} />
+            ) : (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
+                {section.recipes.map((recipe) => (
+                  <RecipeCard
+                    key={recipe.id}
+                    title={recipe.name}
+                    subtitle={recipe.description}
+                    image={recipe.image_url || ''}
+                    calories={getCalories(recipe)}
+                    servings={recipe.serves || 1}
+                    onClick={() => openRecipe(recipe)}
+                    sourceUrl={recipe.source_url}
+                  />
+                ))}
+              </Box>
+            )}
+          </Box>
+        ))}
+      </Stack>
+    );
+  };
 
-      <Dialog open={copyDialogOpen} onClose={handleCancelCopy} maxWidth="md" fullWidth>
-        <DialogTitle>Add Recipe to Your Library?</DialogTitle>
+  return (
+    <>
+      <PageHeader title="Home" />
+      {content()}
+
+      <Dialog open={!!preview} onClose={() => setPreview(null)} maxWidth="md" fullWidth>
+        <DialogTitle>{preview?.name}</DialogTitle>
         <DialogContent>
-          {selectedRecipe && (
+          {preview && (
             <>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                {selectedRecipe.name}
-              </Typography>
+              {!!preview.warnings?.length && (
+                <Alert severity="warning" sx={{ mb: 2 }}>{preview.warnings.join('. ')}</Alert>
+              )}
               <RecipeDetails
-                imageUrl={selectedRecipe.image_url}
-                ingredients={formatIngredients(selectedRecipe.ingredients)}
-                instructions={formatInstructions(selectedRecipe.steps)}
-                nutrition={getNutritionData(selectedRecipe.nutrients)}
+                imageUrl={preview.image_url}
+                ingredients={preview.ingredients?.map((i) => i.original_text || `${i.quantity} ${i.unit} ${i.name}`.trim()) ?? []}
+                instructions={[...(preview.steps ?? [])].sort((a, b) => a.order - b.order).map((s) => s.description)}
+                nutrition={getNutrition(preview)}
               />
             </>
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleCancelCopy} disabled={copying}>
-            Cancel
-          </Button>
-          <Button
-            onClick={handleCopyRecipe}
-            variant="contained"
-            disabled={copying}
-            sx={{
-              backgroundColor: '#2e7d32',
-              '&:hover': {
-                backgroundColor: '#1b5e20'
-              }
-            }}
-          >
-            {copying ? 'Adding...' : 'Add to Library'}
+          <Button onClick={() => setPreview(null)} disabled={copying}>Cancel</Button>
+          <Button onClick={copyRecipe} variant="contained" disabled={copying}>
+            {copying ? 'Adding…' : 'Add to library'}
           </Button>
         </DialogActions>
       </Dialog>
-    </Box>
+    </>
   );
 };
 

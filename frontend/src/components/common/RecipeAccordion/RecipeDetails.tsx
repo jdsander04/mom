@@ -1,4 +1,5 @@
-import styles from './RecipeDetails.module.css';
+import { Box, Typography } from '@mui/material';
+import { Restaurant } from '@mui/icons-material';
 
 export interface Nutrition {
   calories?: number;
@@ -20,68 +21,59 @@ interface Props {
   instructions?: string[];
 }
 
+const NUTRITION_ROWS: Array<[keyof Nutrition, string]> = [
+  ['calories', ' calories'],
+  ['fat', 'g fat'],
+  ['saturatedFat', 'g saturated fat'],
+  ['unsaturatedFat', 'g unsaturated fat'],
+  ['cholesterol', 'mg cholesterol'],
+  ['sodium', 'mg sodium'],
+  ['carbs', 'g carbohydrate'],
+  ['fiber', 'g fiber'],
+  ['sugar', 'g sugar'],
+  ['protein', 'g protein'],
+];
+
 const RecipeDetails = ({ imageUrl, nutrition, ingredients = [], instructions = [] }: Props) => {
-  // Check if there's any meaningful nutritional data
-  const hasNutritionData = nutrition && (
-    (nutrition.calories !== undefined && nutrition.calories > 0) ||
-    (nutrition.fat !== undefined && nutrition.fat > 0) ||
-    (nutrition.saturatedFat !== undefined && nutrition.saturatedFat > 0) ||
-    (nutrition.unsaturatedFat !== undefined && nutrition.unsaturatedFat > 0) ||
-    (nutrition.cholesterol !== undefined && nutrition.cholesterol > 0) ||
-    (nutrition.sodium !== undefined && nutrition.sodium > 0) ||
-    (nutrition.carbs !== undefined && nutrition.carbs > 0) ||
-    (nutrition.fiber !== undefined && nutrition.fiber > 0) ||
-    (nutrition.sugar !== undefined && nutrition.sugar > 0) ||
-    (nutrition.protein !== undefined && nutrition.protein > 0)
-  );
+  const rows = NUTRITION_ROWS.filter(([key]) => (nutrition?.[key] ?? 0) > 0);
 
   return (
-    <div className={styles.details}>
-      <div className={styles.left}>
+    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, gap: 3 }}>
+      <Box sx={{ width: { xs: '100%', md: 220 }, flexShrink: 0 }}>
         {imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={imageUrl} alt="recipe" className={styles.image} />
+          <Box component="img" src={imageUrl} alt="" sx={{ width: '100%', maxHeight: 260, objectFit: 'cover', borderRadius: 1, display: 'block' }} />
         ) : (
-          <div className={styles.placeholder}>No image</div>
+          <Box sx={{ height: 120, borderRadius: 1, bgcolor: 'action.hover', color: 'text.disabled', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Restaurant />
+          </Box>
         )}
-
-        {hasNutritionData && (
-          <div className={styles.nutrition}>
-            <div className={styles.nutritionTitle}>1 serving:</div>
-            {nutrition.calories !== undefined && nutrition.calories > 0 && <div>{Math.round(nutrition.calories)} calories</div>}
-            {nutrition.fat !== undefined && nutrition.fat > 0 && <div>{Math.round(nutrition.fat)}g fat</div>}
-            {nutrition.saturatedFat !== undefined && nutrition.saturatedFat > 0 && <div>{Math.round(nutrition.saturatedFat)}g saturated fat</div>}
-            {nutrition.unsaturatedFat !== undefined && nutrition.unsaturatedFat > 0 && <div>{Math.round(nutrition.unsaturatedFat)}g unsaturated fat</div>}
-            {nutrition.cholesterol !== undefined && nutrition.cholesterol > 0 && <div>{Math.round(nutrition.cholesterol)}mg cholesterol</div>}
-            {nutrition.sodium !== undefined && nutrition.sodium > 0 && <div>{Math.round(nutrition.sodium)}mg sodium</div>}
-            {nutrition.carbs !== undefined && nutrition.carbs > 0 && <div>{Math.round(nutrition.carbs)}g carbohydrate</div>}
-            {nutrition.fiber !== undefined && nutrition.fiber > 0 && <div>{Math.round(nutrition.fiber)}g fiber</div>}
-            {nutrition.sugar !== undefined && nutrition.sugar > 0 && <div>{Math.round(nutrition.sugar)}g sugar</div>}
-            {nutrition.protein !== undefined && nutrition.protein > 0 && <div>{Math.round(nutrition.protein)}g protein</div>}
-          </div>
+        {rows.length > 0 && (
+          <Box sx={{ mt: 2, color: 'text.secondary', typography: 'body2' }}>
+            <Typography variant="subtitle2" color="text.primary">1 serving</Typography>
+            {rows.map(([key, suffix]) => (
+              <div key={key}>{Math.round(nutrition?.[key] ?? 0)}{suffix}</div>
+            ))}
+          </Box>
         )}
-      </div>
+      </Box>
 
-      <div className={styles.right}>
-        <div className={styles.col}>
-          <h4 className={styles.sectionTitle}>Ingredients</h4>
+      <Box sx={{ flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 3fr' }, gap: 3, alignContent: 'start', overflowWrap: 'anywhere', '& ul, & ol': { m: 0, pl: 2.5 }, '& li': { mb: 1, typography: 'body2' } }}>
+        <div>
+          <Typography variant="h4" sx={{ mb: 1 }}>Ingredients</Typography>
           {ingredients.length === 0 ? (
-            <div className={styles.empty}>No ingredients.</div>
+            <Typography variant="body2" color="text.secondary">No ingredients.</Typography>
           ) : (
             <ul>
               {ingredients.map((ing, i) => (
-                <li key={i}>
-                  {typeof ing === 'string' ? ing : (ing.original_text || `${ing.quantity} ${ing.unit} ${ing.name}`)}
-                </li>
+                <li key={i}>{typeof ing === 'string' ? ing : ing.original_text || `${ing.quantity} ${ing.unit} ${ing.name}`}</li>
               ))}
             </ul>
           )}
         </div>
-
-        <div className={styles.col}>
-          <h4 className={styles.sectionTitle}>Directions</h4>
+        <div>
+          <Typography variant="h4" sx={{ mb: 1 }}>Directions</Typography>
           {instructions.length === 0 ? (
-            <div className={styles.empty}>No directions.</div>
+            <Typography variant="body2" color="text.secondary">No directions.</Typography>
           ) : (
             <ol>
               {instructions.map((step, i) => (
@@ -90,8 +82,8 @@ const RecipeDetails = ({ imageUrl, nutrition, ingredients = [], instructions = [
             </ol>
           )}
         </div>
-      </div>
-    </div>
+      </Box>
+    </Box>
   );
 };
 

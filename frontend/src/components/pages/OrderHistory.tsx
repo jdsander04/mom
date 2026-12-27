@@ -1,398 +1,188 @@
-import { useState, useEffect } from 'react';
-import { Box, CircularProgress, TextField, Dialog, DialogTitle, DialogContent, DialogActions, Button } from '@mui/material';
-import { ViewList as ViewListIcon, ViewModule as ViewModuleIcon } from '@mui/icons-material';
-import { useAuth } from '../../contexts/AuthContext';
-import styles from './OrderHistory.module.css';
+import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Box, Button, Card, CardActions, CardContent, CardMedia, Dialog, DialogActions, DialogContent,
+  DialogTitle, TextField, ToggleButton, ToggleButtonGroup, Typography,
+} from '@mui/material';
+import { ViewList, ViewModule } from '@mui/icons-material';
+import { useCartContext } from '../../contexts/CartContext';
+import { send } from '../../services/send';
+import { getShortErrorMessage, type APIError } from '../../utils/errorHandler';
+import PageHeader from '../common/PageHeader';
+import EmptyState from '../common/EmptyState';
+import LoadingState from '../common/LoadingState';
+import ErrorState from '../common/ErrorState';
+import { useNotify } from '../common/notify';
 
-interface OrderHistoryItem {
+interface Order {
   id: number;
   created_at: string;
   instacart_url: string | null;
   recipe_names: string[];
   top_recipe_image: string | null;
-  nutrition_data: Record<string, number>;
   total_price: number | null;
-  items_data: {
-    title: string;
-    line_items: Array<{
-      name: string;
-      quantity: number;
-      unit: string;
-    }>;
-  };
+  items_data: { title: string };
 }
 
 type ViewMode = 'card' | 'list';
 
+const orderName = (order: Order) => order.recipe_names?.[0] || order.items_data?.title || 'Shopping List';
+
+const formatDate = (value: string) =>
+  new Date(value).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
+
 export default function OrderHistory() {
-  const [orders, setOrders] = useState<OrderHistoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [priceDialogOpen, setPriceDialogOpen] = useState(false);
-  const [selectedOrder, setSelectedOrder] = useState<OrderHistoryItem | null>(null);
-  const [priceInput, setPriceInput] = useState('');
+  const notify = useNotify();
+  const { refreshCart } = useCartContext();
+  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [error, setError] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('card');
-  const { token } = useAuth();
+  const [pricing, setPricing] = useState<Order | null>(null);
+  const [price, setPrice] = useState('');
+  const [deleting, setDeleting] = useState<Order | null>(null);
 
-  const reorderCart = async (orderId: number) => {
+  const load = useCallback(async () => {
+    setError('');
     try {
-      const response = await fetch(`/api/cart/reorder/${orderId}/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (response.ok) {
-        alert('Order re-added to cart!');
-      } else {
-        alert('Failed to re-order');
-      }
-    } catch (error) {
-      console.error('Failed to reorder:', error);
+      setOrders(await send<Order[]>('/cart/order-history/'));
+    } catch (e) {
+      setError(getShortErrorMessage(e as APIError));
     }
-  };
-
-  const openPriceDialog = (order: OrderHistoryItem) => {
-    setSelectedOrder(order);
-    setPriceInput(order.total_price?.toString() || '');
-    setPriceDialogOpen(true);
-  };
-
-  const savePrice = async () => {
-    if (!selectedOrder || !priceInput) return;
-
-    try {
-      const response = await fetch(`/api/cart/order-history/${selectedOrder.id}/set-price/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ price: parseFloat(priceInput) })
-      });
-
-      if (response.ok) {
-        setOrders(orders.map(order =>
-          order.id === selectedOrder.id
-            ? { ...order, total_price: parseFloat(priceInput) }
-            : order
-        ));
-        setPriceDialogOpen(false);
-      }
-    } catch (error) {
-      console.error('Failed to save price:', error);
-    }
-  };
-
-  const deleteOrder = async (orderId: number) => {
-    if (!confirm('Are you sure you want to delete this order?')) return;
-
-    try {
-      const response = await fetch(`/api/cart/order-history/${orderId}/delete/`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (response.ok) {
-        setOrders(orders.filter(order => order.id !== orderId));
-      }
-    } catch (error) {
-      console.error('Failed to delete order:', error);
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    const fetchOrders = async () => {
-      try {
-        const response = await fetch('/api/cart/order-history/', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          }
-        });
+    load();
+  }, [load]);
 
-        if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const orders = await response.json();
-        setOrders(orders);
-      } catch (error) {
-        console.error('Failed to fetch order history:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    if (token) {
-      fetchOrders();
+  const attempt = async (action: () => Promise<void>) => {
+    try {
+      await action();
+    } catch (e) {
+      notify(getShortErrorMessage(e as APIError), 'error');
     }
-  }, [token]);
-
-  const getOrderName = (order: OrderHistoryItem) => {
-    if (order.recipe_names && order.recipe_names.length > 0) {
-      return order.recipe_names[0];
-    }
-    return order.items_data?.title || 'Shopping List';
   };
 
-  const getRecipeCountText = (count: number) => {
-    return count === 1 ? '1 recipe' : `${count} recipes`;
-  };
+  const reorder = (order: Order) =>
+    attempt(async () => {
+      await send(`/cart/reorder/${order.id}/`, 'POST');
+      await refreshCart();
+      notify('Order added to your cart');
+    });
 
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', {
-      month: '2-digit',
-      day: '2-digit',
-      year: 'numeric'
+  const savePrice = (event: FormEvent) => {
+    event.preventDefault();
+    if (!pricing || !(parseFloat(price) >= 0)) return;
+    const total_price = parseFloat(price);
+    attempt(async () => {
+      await send(`/cart/order-history/${pricing.id}/set-price/`, 'POST', { price: total_price });
+      setOrders(prev => prev && prev.map(o => (o.id === pricing.id ? { ...o, total_price } : o)));
+      setPricing(null);
     });
   };
 
-  if (loading) {
-    return (
-      <Box display="flex" justifyContent="center" p={4}>
-        <CircularProgress />
-      </Box>
-    );
+  const confirmDelete = () => {
+    if (!deleting) return;
+    const { id } = deleting;
+    setDeleting(null);
+    attempt(async () => {
+      await send(`/cart/order-history/${id}/delete/`, 'DELETE');
+      setOrders(prev => prev && prev.filter(o => o.id !== id));
+    });
+  };
+
+  if (!orders) {
+    return error ? <ErrorState message={error} onRetry={load} /> : <LoadingState label="Loading orders…" />;
   }
 
   return (
-    <>
-      <div className={styles.container}>
-        <Box
-          className={styles.headerRow}
-          sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '4px'
-          }}
-        >
-          <h1 className={styles.pageTitle}>Order History</h1>
-          <Button
-            variant="outlined"
-            startIcon={viewMode === 'list' ? <ViewModuleIcon /> : <ViewListIcon />}
-            onClick={() => setViewMode(prev => prev === 'list' ? 'card' : 'list')}
-            sx={{
-              borderColor: '#e0e0e0',
-              color: '#666',
-              backgroundColor: 'transparent',
-              '&:hover': {
-                borderColor: '#bdbdbd',
-                backgroundColor: '#f5f5f5'
-              },
-              borderRadius: 2,
-              padding: '8px 16px',
-              textTransform: 'none',
-              fontSize: '0.875rem'
-            }}
-          >
-            {viewMode === 'list' ? 'Card view' : 'List view'}
-          </Button>
-        </Box>
+    <Box sx={{ maxWidth: 800, mx: 'auto' }}>
+      <PageHeader
+        title="Order history"
+        actions={
+          <ToggleButtonGroup size="small" exclusive value={viewMode} onChange={(_, v: ViewMode | null) => v && setViewMode(v)}>
+            <ToggleButton value="card" aria-label="Card view"><ViewModule fontSize="small" /></ToggleButton>
+            <ToggleButton value="list" aria-label="List view"><ViewList fontSize="small" /></ToggleButton>
+          </ToggleButtonGroup>
+        }
+      />
 
-        {orders.length === 0 ? (
-          <div className={styles.emptyState}>
-            <p className={styles.emptyStateText}>
-              No orders found. Start shopping to see your order history!
-            </p>
-          </div>
-        ) : (
-          <div className={styles.ordersList}>
-            {orders.map((order) => (
-              <OrderHistoryCard
-                key={order.id}
-                order={order}
-                viewMode={viewMode}
-                getOrderName={getOrderName}
-                getRecipeCountText={getRecipeCountText}
-                formatDate={formatDate}
-                onReorder={reorderCart}
-                onOpenPriceDialog={openPriceDialog}
-                onDelete={deleteOrder}
-              />
-            ))}
-          </div>
-        )}
-      </div>
+      {orders.length === 0 ? (
+        <EmptyState
+          title="No orders yet"
+          description="Orders you send to Instacart show up here."
+          action={<Button component={Link} to="/cart" variant="contained">Go to cart</Button>}
+        />
+      ) : orders.map(order => {
+        const count = order.recipe_names?.length || 0;
+        const card = viewMode === 'card';
+        return (
+          <Card key={order.id} sx={{ mb: card ? 2 : 1, display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
+            {card && order.top_recipe_image && (
+              <CardMedia component="img" image={order.top_recipe_image} alt="" sx={{ width: { sm: 160 }, height: { xs: 140, sm: 'auto' } }} />
+            )}
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <CardContent sx={{ pb: 0 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
+                  <Box>
+                    <Typography variant="h3" component="h2">{orderName(order)}</Typography>
+                    <Typography variant="body2" color="text.secondary">{count === 1 ? '1 recipe' : `${count} recipes`}</Typography>
+                  </Box>
+                  <Box sx={{ textAlign: 'right' }}>
+                    <Typography variant="body2" color="text.secondary">{formatDate(order.created_at)}</Typography>
+                    {order.total_price != null && (
+                      <Typography variant="subtitle2">${Number(order.total_price).toFixed(2)}</Typography>
+                    )}
+                  </Box>
+                </Box>
+                {card && count > 0 && (
+                  <Box component="ul" sx={{ my: 1, pl: 2.5, color: 'text.secondary', typography: 'body2' }}>
+                    {order.recipe_names.map((name, index) => <li key={index}>{name}</li>)}
+                  </Box>
+                )}
+              </CardContent>
+              <CardActions sx={{ flexWrap: 'wrap', px: 1 }}>
+                <Button size="small" onClick={() => reorder(order)}>Reorder</Button>
+                <Button size="small" onClick={() => { setPricing(order); setPrice(order.total_price?.toString() || ''); }}>Set price</Button>
+                {order.instacart_url && (
+                  <Button size="small" href={order.instacart_url} target="_blank" rel="noopener noreferrer">View on Instacart</Button>
+                )}
+                <Button size="small" color="error" onClick={() => setDeleting(order)}>Delete</Button>
+              </CardActions>
+            </Box>
+          </Card>
+        );
+      })}
 
-      <Dialog open={priceDialogOpen} onClose={() => setPriceDialogOpen(false)}>
-        <DialogTitle>Set Order Price</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            margin="dense"
-            label="Price ($)"
-            type="number"
-            fullWidth
-            variant="outlined"
-            value={priceInput}
-            onChange={(e) => setPriceInput(e.target.value)}
-          />
-        </DialogContent>
+      <Dialog open={!!pricing} onClose={() => setPricing(null)}>
+        <form onSubmit={savePrice}>
+          <DialogTitle>Set order price</DialogTitle>
+          <DialogContent>
+            <TextField
+              autoFocus
+              fullWidth
+              margin="dense"
+              label="Price ($)"
+              type="number"
+              value={price}
+              onChange={e => setPrice(e.target.value)}
+              slotProps={{ htmlInput: { min: 0, step: '0.01' } }}
+            />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setPricing(null)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={!price}>Save</Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      <Dialog open={!!deleting} onClose={() => setDeleting(null)}>
+        <DialogTitle>Delete this order?</DialogTitle>
         <DialogActions>
-          <Button onClick={() => setPriceDialogOpen(false)}>Cancel</Button>
-          <Button onClick={savePrice} variant="contained">Save</Button>
+          <Button onClick={() => setDeleting(null)}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={confirmDelete}>Delete</Button>
         </DialogActions>
       </Dialog>
-    </>
-  );
-}
-
-interface OrderHistoryCardProps {
-  order: OrderHistoryItem;
-  viewMode: ViewMode;
-  getOrderName: (order: OrderHistoryItem) => string;
-  getRecipeCountText: (count: number) => string;
-  formatDate: (dateString: string) => string;
-  onReorder: (orderId: number) => void;
-  onOpenPriceDialog: (order: OrderHistoryItem) => void;
-  onDelete: (orderId: number) => void;
-}
-
-function OrderHistoryCard({
-  order,
-  viewMode,
-  getOrderName,
-  getRecipeCountText,
-  formatDate,
-  onReorder,
-  onOpenPriceDialog,
-  onDelete
-}: OrderHistoryCardProps) {
-  const baseClassName = `${styles.orderCard} ${viewMode === 'list' ? styles.orderCardList : styles.orderCardCard
-    }`;
-
-  if (viewMode === 'list') {
-    return (
-      <div className={baseClassName}>
-        <div className={styles.listContent}>
-          <div className={styles.listText}>
-            <h2 className={styles.orderName}>{getOrderName(order)}</h2>
-            <p className={styles.recipeCount}>
-              {getRecipeCountText(order.recipe_names?.length || 0)}
-            </p>
-          </div>
-          <div className={styles.listRight}>
-            <p className={styles.orderDate}>{formatDate(order.created_at)}</p>
-            {order.total_price !== null && order.total_price !== undefined && (
-              <p className={styles.orderPrice}>${Number(order.total_price).toFixed(2)}</p>
-            )}
-            <div className={styles.actionsContainer}>
-              <button
-                className={styles.reorderButton}
-                onClick={() => onReorder(order.id)}
-              >
-                RE-ORDER
-              </button>
-
-              <button
-                className={styles.setPriceButton}
-                onClick={() => onOpenPriceDialog(order)}
-              >
-                SET PRICE
-              </button>
-
-              {order.instacart_url && (
-                <button
-                  className={styles.viewInstacartButton}
-                  onClick={() => window.open(order.instacart_url!, '_blank')}
-                >
-                  VIEW ON INSTACART
-                </button>
-              )}
-
-              <button
-                className={styles.deleteButton}
-                onClick={() => onDelete(order.id)}
-              >
-                DELETE
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Card view (existing rich layout)
-  return (
-    <div className={baseClassName}>
-      <div className={styles.cardContent}>
-        {order.top_recipe_image && (
-          <img
-            src={order.top_recipe_image}
-            alt="Recipe"
-            className={styles.orderImage}
-          />
-        )}
-
-        <div className={styles.orderDetails}>
-          <div className={styles.orderHeader}>
-            <h2 className={styles.orderName}>{getOrderName(order)}</h2>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
-              <p className={styles.orderDate}>{formatDate(order.created_at)}</p>
-              {order.total_price !== null && order.total_price !== undefined && (
-                <p className={styles.orderPrice}>${Number(order.total_price).toFixed(2)}</p>
-              )}
-            </div>
-          </div>
-
-          <p className={styles.recipeCount}>
-            {getRecipeCountText(order.recipe_names?.length || 0)}
-          </p>
-
-          {order.recipe_names && order.recipe_names.length > 0 && (
-            <div>
-              <p className={styles.recipesListTitle}>Recipes:</p>
-              <ul className={styles.recipesList}>
-                {order.recipe_names.map((recipeName, index) => (
-                  <li key={index} className={styles.recipeItem}>
-                    • {recipeName}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className={styles.actionsContainer}>
-            <button
-              className={styles.reorderButton}
-              onClick={() => onReorder(order.id)}
-            >
-              RE-ORDER
-            </button>
-
-            <button
-              className={styles.setPriceButton}
-              onClick={() => onOpenPriceDialog(order)}
-            >
-              SET PRICE
-            </button>
-
-            {order.instacart_url && (
-              <button
-                className={styles.viewInstacartButton}
-                onClick={() => window.open(order.instacart_url!, '_blank')}
-              >
-                VIEW ON INSTACART
-              </button>
-            )}
-
-            <button
-              className={styles.deleteButton}
-              onClick={() => onDelete(order.id)}
-            >
-              DELETE
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </Box>
   );
 }

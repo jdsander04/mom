@@ -14,6 +14,8 @@ class Recipe(models.Model):
     times_made = models.PositiveIntegerField(default=0)
     favorite = models.BooleanField(default=False)
     is_trending = models.BooleanField(default=False, help_text="True for trending recipes from Spoonacular")
+    tags = models.JSONField(default=list, blank=True)
+    last_made_at = models.DateTimeField(blank=True, null=True)
 
 class Ingredient(models.Model):
     recipe = models.ForeignKey(Recipe, on_delete=models.CASCADE, related_name='ingredients')

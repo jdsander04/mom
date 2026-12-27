@@ -1,183 +1,169 @@
-import React, { useEffect, useState } from 'react';
-import { Typography, Card, CardContent, Box, CircularProgress, TextField, Button, List, ListItem, ListItemText, Divider } from '@mui/material';
-import { useAuth } from '../../contexts/AuthContext';
-import styles from './Health.module.css';
-
-const API_BASE = '/api/health';
+import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import {
+  Box, Button, Card, CardContent, CircularProgress, Divider, List, ListItem, ListItemText,
+  TextField, Typography,
+} from '@mui/material';
+import { send } from '../../services/send';
+import { getShortErrorMessage, type APIError } from '../../utils/errorHandler';
+import PageHeader from '../common/PageHeader';
+import LoadingState from '../common/LoadingState';
+import ErrorState from '../common/ErrorState';
+import { useNotify } from '../common/notify';
 
 type Nutrient = { id: number; name: string; description?: string; value?: number };
+// The backend may serialize Decimal fields as strings.
+type RawBudget = { weekly_budget?: number | string; spent?: number | string } | null | undefined;
 type Budget = { weekly_budget: number; spent: number };
+type Totals = { totals?: Record<string, number>; calories?: number | string };
 
-const Health: React.FC = () => {
+const toBudget = (b: RawBudget): Budget => ({
+  weekly_budget: Number(b?.weekly_budget ?? 0) || 0,
+  spent: Number(b?.spent ?? 0) || 0,
+});
 
-  const [nutrients, setNutrients] = useState<Nutrient[]>([]);
-  const [budget, setBudget] = useState<Budget | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [totals, setTotals] = useState<Record<string, number> | null>(null);
-  const [totalCalories, setTotalCalories] = useState<number | null>(null);
+// camelCase / snake_case / kebab-case to Title Case
+const formatLabel = (key: string) =>
+  key
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim()
+    .split(/\s+/)
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
 
-  // local form state
-  const [weeklyBudgetInput, setWeeklyBudgetInput] = useState<string>('');
+export default function Health() {
+  const notify = useNotify();
+  const [data, setData] = useState<{ nutrients: Nutrient[]; budget: Budget } | null>(null);
+  const [totals, setTotals] = useState<Totals | null>(null);
+  const [error, setError] = useState('');
+  // Deliberately not prefilled: a new budget has to be entered explicitly.
+  const [input, setInput] = useState('');
 
-  const { token } = useAuth() as any;
-
-  // Helper: convert camelCase / snake_case / kebab-case to Title Case with spaces
-  function formatLabel(key: string) {
-    if (!key) return '';
-    // replace underscores or dashes with spaces
-    let s = key.replace(/[_-]+/g, ' ');
-    // insert space between lower-to-upper case transitions (camelCase)
-    s = s.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
-    // collapse multiple spaces
-    s = s.replace(/\s+/g, ' ').trim();
-    // Title case
-    return s
-      .split(' ')
-      .map((w) => (w.length > 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w))
-      .join(' ');
-  }
-
-  useEffect(() => {
-    setLoading(true);
-    fetch(API_BASE + '/', { headers: token ? { 'Authorization': `Bearer ${token}` } : undefined })
-      .then((r) => {
-        if (!r.ok) throw new Error('Failed to load');
-        return r.json();
-      })
-      .then((json) => {
-        setNutrients(json.nutrients || []);
-        // backend may serialize Decimal fields as strings — coerce to numbers
-        const normalizeBudget = (b: any) => ({
-          weekly_budget: Number(b?.weekly_budget ?? 0) || 0,
-          spent: Number(b?.spent ?? 0) || 0,
-        });
-        setBudget(normalizeBudget(json.budget));
-        // Intentionally do NOT autofill the weekly budget input. The input
-        // should remain blank so users must explicitly enter a new budget.
-        // fetch aggregated nutrition totals
-        fetch(API_BASE + '/nutrition-totals/', { headers: token ? { 'Authorization': `Bearer ${token}` } : undefined })
-          .then((r) => r.ok ? r.json() : Promise.reject('Failed to load totals'))
-          .then((tjson) => {
-            setTotals(tjson.totals || null);
-            setTotalCalories(typeof tjson.calories === 'number' ? tjson.calories : Number(tjson.calories ?? 0));
-          })
-          .catch(() => {
-            // ignore totals errors for now
-          });
-      })
-      .catch((e) => setError(String(e)))
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const json = await send<{ nutrients?: Nutrient[]; budget?: RawBudget }>('/health/');
+      setData({ nutrients: json.nutrients || [], budget: toBudget(json.budget) });
+    } catch (e) {
+      setError(getShortErrorMessage(e as APIError));
+      return;
+    }
+    // Totals are optional; the page works without them.
+    send<Totals>('/health/nutrition-totals/').then(setTotals, () => setTotals(null));
   }, []);
 
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  async function saveBudget() {
-    const payload = { weekly_budget: parseFloat(weeklyBudgetInput || '0') };
-    const res = await fetch(API_BASE + '/budget/', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(payload) });
-    if (!res.ok) { setError('Failed to save budget'); return; }
-    const json = await res.json();
-    // coerce decimals returned as strings into numbers
-    setBudget({
-      weekly_budget: Number(json.weekly_budget ?? 0) || 0,
-      spent: Number(json.spent ?? 0) || 0,
-    });
+  const saveBudget = async (event: FormEvent) => {
+    event.preventDefault();
+    const weekly_budget = parseFloat(input);
+    if (!(weekly_budget >= 0)) return;
+    try {
+      const budget = toBudget(await send<RawBudget>('/health/budget/', 'POST', { weekly_budget }));
+      setData(prev => prev && { ...prev, budget });
+      setInput('');
+      notify('Budget saved');
+    } catch (e) {
+      notify(getShortErrorMessage(e as APIError), 'error');
+    }
+  };
+
+  if (!data) {
+    return error ? <ErrorState message={error} onRetry={load} /> : <LoadingState />;
   }
 
+  const { nutrients, budget } = data;
+  const hasBudget = budget.weekly_budget > 0;
+  const percent = hasBudget ? (budget.spent / budget.weekly_budget) * 100 : 0;
+
   return (
-    <Box>
-      <h1 className={styles.pageTitle}>Health and Budgeting</h1>
-      <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
-        Track your nutrients and budgets
-      </Typography>
+    <Box sx={{ maxWidth: 960, mx: 'auto' }}>
+      <PageHeader title="Health and budget" subtitle="Track your nutrients and weekly spending" />
 
-      {loading ? <CircularProgress /> : error ? <Typography color="error">{error}</Typography> : (
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-
-
-          <Card>
-            <CardContent>
-              <Typography variant="h6">Nutrients</Typography>
-              <List>
-                {nutrients.map(n => (
-                  <ListItem key={n.id}><ListItemText primary={`${n.name} — ${n.value ?? ''}`} secondary={n.description} /></ListItem>
-                ))}
-              </List>
-              <Divider sx={{ my: 1 }} />
-              <Typography variant="subtitle2">Aggregated totals</Typography>
-              {totals ? (
-                <List>
-                  {Object.entries(totals).map(([k, v]) => (
-                    <ListItem key={k}><ListItemText primary={`${formatLabel(k)}: ${Number(v).toFixed(3)}`} /></ListItem>
-                  ))}
-                  <ListItem><ListItemText primary={`${formatLabel('calories')}: ${totalCalories ?? 0}`} /></ListItem>
-                </List>
-              ) : (
-                <Typography variant="body2" color="text.secondary">Totals not available</Typography>
-              )}
-              {/* Nutrient additions are disabled on this screen per request */}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent>
-              <Typography variant="h6">Budget</Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mt: 1 }}>
-                {/* Circular progress showing percent of budget spent */}
-                <Box sx={{ position: 'relative', display: 'inline-flex', width: 200, flex: '0 0 200px', justifyContent: 'center' }}>
-                  {/**
-                   * If weekly_budget is 0, show an empty grey circle and a note below.
-                   */}
-                  <CircularProgress
-                    variant="determinate"
-                    size={160}
-                    thickness={7}
-                    value={budget && budget.weekly_budget > 0 ? Math.min(100, (budget.spent / budget.weekly_budget) * 100) : 0}
-                    sx={{
-                      color: (theme) => {
-                        if (!budget || budget.weekly_budget <= 0) return theme.palette.grey[300];
-                        const pct = (budget.spent / budget.weekly_budget) * 100;
-                        if (pct < 50) return theme.palette.success.main;
-                        if (pct < 90) return theme.palette.warning.main;
-                        return theme.palette.error.main;
-                      }
-                    }}
-                  />
-                  <Box sx={{
-                    top: 0,
-                    left: 0,
-                    bottom: 0,
-                    right: 0,
-                    position: 'absolute',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}>
-                    <Box sx={{ textAlign: 'center' }}>
-                      <Typography variant="h6">${budget ? Number(budget.spent).toFixed(2) : '0.00'}</Typography>
-                      <Typography variant="caption" color="text.secondary">spent</Typography>
-                    </Box>
-                  </Box>
-                </Box>
-
-                <Box sx={{ flex: 1 }}>
-                  <Typography variant="body2">Weekly budget</Typography>
-                  <Typography variant="h6">{budget && budget.weekly_budget > 0 ? `$${Number(budget.weekly_budget).toFixed(2)}` : 'Not set'}</Typography>
-                  {budget && budget.weekly_budget > 0 && (
-                    <Typography variant="caption" color="text.secondary">{Math.min(100, ((budget.spent / budget.weekly_budget) * 100)).toFixed(0)}% used</Typography>
-                  )}
-
-                  <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                    <TextField label="Set weekly budget" value={weeklyBudgetInput} onChange={(e) => setWeeklyBudgetInput(e.target.value)} size="small" placeholder="e.g. 50" />
-                    <Button variant="contained" onClick={saveBudget}>Save</Button>
-                  </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 2, alignItems: 'start' }}>
+        <Card>
+          <CardContent>
+            <Typography variant="h3" component="h2" sx={{ mb: 2 }}>Budget</Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 3 }}>
+              <Box sx={{ position: 'relative', display: 'inline-flex' }}>
+                <CircularProgress
+                  variant="determinate"
+                  size={140}
+                  thickness={5}
+                  value={100}
+                  sx={{ color: 'divider' }}
+                />
+                <CircularProgress
+                  variant="determinate"
+                  size={140}
+                  thickness={5}
+                  value={Math.min(100, percent)}
+                  color={percent < 50 ? 'success' : percent < 90 ? 'warning' : 'error'}
+                  aria-label="Budget used"
+                  sx={{ position: 'absolute', left: 0 }}
+                />
+                <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                  <Typography variant="h3" component="p">${budget.spent.toFixed(2)}</Typography>
+                  <Typography variant="caption" color="text.secondary">spent</Typography>
                 </Box>
               </Box>
-            </CardContent>
-          </Card>
-        </Box>
-      )}
+
+              <Box sx={{ flex: '1 1 160px' }}>
+                <Typography variant="body2" color="text.secondary">Weekly budget</Typography>
+                <Typography variant="h2" component="p">{hasBudget ? `$${budget.weekly_budget.toFixed(2)}` : 'Not set'}</Typography>
+                {hasBudget && <Typography variant="caption" color="text.secondary">{percent.toFixed(0)}% used</Typography>}
+              </Box>
+            </Box>
+
+            <Box component="form" onSubmit={saveBudget} sx={{ display: 'flex', gap: 1, mt: 3 }}>
+              <TextField
+                fullWidth
+                type="number"
+                label="Set weekly budget"
+                placeholder="e.g. 50"
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                slotProps={{ htmlInput: { min: 0, step: '0.01' } }}
+              />
+              <Button type="submit" variant="contained" disabled={!input}>Save</Button>
+            </Box>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent>
+            <Typography variant="h3" component="h2">Nutrients</Typography>
+            {nutrients.length > 0 && (
+              <>
+                <List dense>
+                  {nutrients.map(n => (
+                    <ListItem key={n.id} disableGutters>
+                      <ListItemText primary={`${n.name}${n.value != null ? ` — ${n.value}` : ''}`} secondary={n.description} />
+                    </ListItem>
+                  ))}
+                </List>
+                <Divider />
+              </>
+            )}
+            <Typography variant="subtitle2" sx={{ mt: 2 }}>Aggregated totals</Typography>
+            {totals?.totals ? (
+              <List dense>
+                {Object.entries({ ...totals.totals, calories: Number(totals.calories ?? 0) }).map(([key, value]) => (
+                  <ListItem key={key} disableGutters divider sx={{ justifyContent: 'space-between', gap: 2 }}>
+                    <Typography variant="body2">{formatLabel(key)}</Typography>
+                    <Typography variant="body2" color="text.secondary">{Number(Number(value).toFixed(3))}</Typography>
+                  </ListItem>
+                ))}
+              </List>
+            ) : (
+              <Typography variant="body2" color="text.secondary">Totals not available</Typography>
+            )}
+          </CardContent>
+        </Card>
+      </Box>
     </Box>
   );
-};
-
-export default Health;
+}

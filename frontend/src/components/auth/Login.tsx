@@ -1,357 +1,142 @@
-import React, { useState, useEffect } from 'react';
-import { Box, TextField, Button, Typography, Alert, InputAdornment, IconButton } from '@mui/material';
-import { Person, ArrowForward, Visibility, VisibilityOff } from '@mui/icons-material';
+import { useEffect, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
+import { Alert, Button, Link, Stack, TextField } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import loginImage from '../../assets/AdobeStock_307109106.jpeg';
-import momCartImage from '../../assets/mom-cart.png';
-import './Login.css';
+import { accountApi, errorMessage } from '../../services/accountApi';
+import AuthShell from './AuthShell';
+import PasswordField from './PasswordField';
 
-const Login: React.FC = () => {
+type Mode = 'login' | 'signup' | 'forgot';
+
+const TITLES: Record<Mode, string> = { login: 'Log in', signup: 'Sign up', forgot: 'Reset password' };
+
+function passwordProblems(password: string): string[] {
+  return [
+    password.length < 8 && 'at least 8 characters',
+    !/[A-Z]/.test(password) && 'an uppercase letter',
+    !/[a-z]/.test(password) && 'a lowercase letter',
+    !/[0-9]/.test(password) && 'a number',
+    !/[!@#$%^&*(),.?":{}|<>]/.test(password) && 'a special character',
+  ].filter((p): p is string => !!p);
+}
+
+const Login = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const initialMode = (location.state as { initialMode?: 'login' | 'signup' })?.initialMode || 'login';
-  const [isLogin, setIsLogin] = useState(initialMode === 'login');
-
-  useEffect(() => {
-    setIsLogin(initialMode === 'login');
-  }, [initialMode]);
-  const [formData, setFormData] = useState({
-    username: '',
-    password: '',
-    email: '',
-    confirmPassword: ''
-  });
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [focusedField, setFocusedField] = useState<string | null>(null);
-  const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
-  const [passwordMatchError, setPasswordMatchError] = useState('');
-  const [maxLengthError, setMaxLengthError] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const { login, signup, isAuthenticated } = useAuth();
+  const [mode, setMode] = useState<Mode>((location.state as { initialMode?: Mode } | null)?.initialMode ?? 'login');
+  const [form, setForm] = useState({ username: '', email: '', password: '', confirmPassword: '' });
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  // Redirect to home if already authenticated
   useEffect(() => {
-    if (isAuthenticated) {
-      navigate('/');
-    }
+    if (isAuthenticated) navigate('/');
   }, [isAuthenticated, navigate]);
 
-  const validatePassword = (password: string): string[] => {
-    const errors: string[] = [];
-    if (password.length < 8) {
-      errors.push('Password must be at least 8 characters long');
-    }
-    if (!/[A-Z]/.test(password)) {
-      errors.push('Password must contain at least one uppercase letter');
-    }
-    if (!/[a-z]/.test(password)) {
-      errors.push('Password must contain at least one lowercase letter');
-    }
-    if (!/[0-9]/.test(password)) {
-      errors.push('Password must contain at least one number');
-    }
-    if (!/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-      errors.push('Password must contain at least one special character');
-    }
-    return errors;
-  };
+  const isSignup = mode === 'signup';
+  const problems = isSignup && form.password ? passwordProblems(form.password) : [];
+  const mismatch = isSignup && !!form.confirmPassword && form.password !== form.confirmPassword;
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    const fieldName = e.target.name;
-    const maxLength = fieldName === 'email' ? 50 : 30;
+  const field = (name: keyof typeof form) => ({
+    name,
+    value: form[name],
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setForm((prev) => ({ ...prev, [name]: e.target.value }));
+      setError('');
+    },
+  });
 
-    // Check if max length is reached
-    if (value.length >= maxLength) {
-      const fieldLabel = fieldName === 'email' ? 'Email' :
-        fieldName === 'username' ? 'Username' :
-          fieldName === 'password' ? 'Password' : 'Re-enter Password';
-      setMaxLengthError(`${fieldLabel} has reached the maximum length of ${maxLength} characters`);
-    } else {
-      setMaxLengthError(null);
-    }
-
-    setFormData({
-      ...formData,
-      [fieldName]: value
-    });
+  const switchMode = (next: Mode) => {
+    setMode(next);
     setError('');
-
-    if (fieldName === 'password' && !isLogin) {
-      const errors = validatePassword(value);
-      setPasswordErrors(errors);
-      // Check if passwords match when password changes
-      if (formData.confirmPassword && value !== formData.confirmPassword) {
-        setPasswordMatchError('Passwords do not match');
-      } else if (formData.confirmPassword && value === formData.confirmPassword) {
-        setPasswordMatchError('');
-      }
-    } else if (fieldName === 'confirmPassword' && !isLogin) {
-      // Check if passwords match when confirm password changes
-      if (value !== formData.password) {
-        setPasswordMatchError('Passwords do not match');
-      } else {
-        setPasswordMatchError('');
-      }
-    } else if (fieldName === 'password' && isLogin) {
-      setPasswordErrors([]);
-    }
+    setSent(false);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-
-    if (!isLogin) {
-      const errors = validatePassword(formData.password);
-      if (errors.length > 0) {
-        setPasswordErrors(errors);
-        setError('Please fix password validation errors');
-        return;
-      }
-      if (formData.password !== formData.confirmPassword) {
-        setPasswordMatchError('Passwords do not match');
-        setError('Passwords do not match');
-        return;
-      }
+    if (isSignup && (passwordProblems(form.password).length > 0 || form.password !== form.confirmPassword)) {
+      setError('Please fix the password');
+      return;
     }
-
     setLoading(true);
     setError('');
-    setPasswordErrors([]);
-    setPasswordMatchError('');
-    setMaxLengthError(null);
-
     try {
-      if (isLogin) {
-        await login(formData.username, formData.password);
+      if (mode === 'forgot') {
+        await accountApi.requestPasswordReset(form.email);
+        setSent(true);
       } else {
-        await signup(formData.username, formData.password, formData.email);
+        if (mode === 'login') await login(form.username, form.password);
+        else await signup(form.username, form.password, form.email);
+        navigate('/');
       }
-      // Redirect to home page after successful login/signup
-      navigate('/');
-    } catch (err: any) {
-      setError(err.message || 'An error occurred');
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Box className="login-container">
-      <Box
-        className="login-left-panel"
-        sx={{
-          '--login-bg-image': `url(${loginImage})`,
-        } as React.CSSProperties}
-      >
-        <Box className="branding-text">
-          <img src={momCartImage} alt="Mom Cart" className="branding-image" />
-          Mom
-        </Box>
+    <AuthShell title={TITLES[mode]}>
+      <Stack component="form" spacing={2} onSubmit={submit}>
+        {error && <Alert severity="error">{error}</Alert>}
+        {sent && (
+          <Alert severity="info">
+            If an account uses that address, a reset link is on its way. Email is only sent if it is set up on this server.
+            If nothing arrives, ask your administrator for a reset link.
+          </Alert>
+        )}
 
-        <Box className="copyright-text">
-          © 2025 Mom. All Rights Reserved.
-        </Box>
+        {mode !== 'forgot' && (
+          <TextField {...field('username')} label="Username" autoComplete="username" required slotProps={{ htmlInput: { maxLength: 150 } }} />
+        )}
+        {mode !== 'login' && (
+          <TextField
+            {...field('email')}
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            helperText={mode === 'forgot' ? 'Email is only sent if it is set up on this server; otherwise ask your administrator.' : undefined}
+          />
+        )}
+        {mode !== 'forgot' && (
+          <PasswordField
+            {...field('password')}
+            label="Password"
+            autoComplete={isSignup ? 'new-password' : 'current-password'}
+            error={problems.length > 0}
+            helperText={problems.length > 0 ? `Needs ${problems.join(', ')}.` : undefined}
+          />
+        )}
+        {isSignup && (
+          <PasswordField
+            {...field('confirmPassword')}
+            label="Confirm password"
+            autoComplete="new-password"
+            error={mismatch}
+            helperText={mismatch ? 'Passwords do not match' : undefined}
+          />
+        )}
 
-        <Box className="decorative-shapes">
-          <Box className="shape shape-1" />
-          <Box className="shape shape-2" />
-          <Box className="shape shape-3" />
-        </Box>
-      </Box>
+        <Button type="submit" variant="contained" disabled={loading}>
+          {loading ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : TITLES[mode]}
+        </Button>
 
-      <Box className="login-right-panel">
-        <Box className="login-form-card">
-          <Typography variant="h4" className="login-title">
-            {isLogin ? 'Login' : 'Sign Up'}
-          </Typography>
-
-          {error && <Alert severity="error" sx={{ mb: 2, mt: 2 }}>{error}</Alert>}
-          {maxLengthError && <Alert severity="error" sx={{ mb: 2, mt: 2 }}>{maxLengthError}</Alert>}
-
-          <form onSubmit={handleSubmit} className="login-form">
-            <Box className="input-wrapper">
-              <Typography variant="body2" className="input-label">
-                Username
-              </Typography>
-              <Box className={`input-container ${focusedField === 'username' ? 'focused' : ''}`}>
-                <TextField
-                  fullWidth
-                  name="username"
-                  value={formData.username}
-                  onChange={handleChange}
-                  onFocus={() => setFocusedField('username')}
-                  onBlur={() => setFocusedField(null)}
-                  variant="standard"
-                  className="modern-input"
-                  required
-                  inputProps={{ maxLength: 30 }}
-                  InputProps={{
-                    disableUnderline: true,
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <Person className="input-icon" />
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-                <Box className="input-underline" />
-              </Box>
-            </Box>
-
-            {!isLogin && (
-              <Box className="input-wrapper">
-                <Typography variant="body2" className="input-label">
-                  Email
-                </Typography>
-                <Box className={`input-container ${focusedField === 'email' ? 'focused' : ''}`}>
-                  <TextField
-                    fullWidth
-                    name="email"
-                    type="email"
-                    value={formData.email}
-                    onChange={handleChange}
-                    onFocus={() => setFocusedField('email')}
-                    onBlur={() => setFocusedField(null)}
-                    variant="standard"
-                    className="modern-input"
-                    required
-                    inputProps={{ maxLength: 50 }}
-                    InputProps={{
-                      disableUnderline: true,
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <Person className="input-icon" />
-                        </InputAdornment>
-                      ),
-                    }}
-                  />
-                  <Box className="input-underline" />
-                </Box>
-              </Box>
-            )}
-
-            <Box className="input-wrapper">
-              <Typography variant="body2" className="input-label">
-                Password
-              </Typography>
-              <Box className={`input-container ${focusedField === 'password' ? 'focused' : ''}`}>
-                <TextField
-                  fullWidth
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  value={formData.password}
-                  onChange={handleChange}
-                  onFocus={() => setFocusedField('password')}
-                  onBlur={() => setFocusedField(null)}
-                  variant="standard"
-                  className="modern-input"
-                  required
-                  error={!isLogin && passwordErrors.length > 0}
-                  inputProps={{ maxLength: 30 }}
-                  InputProps={{
-                    disableUnderline: true,
-                    endAdornment: (
-                      <InputAdornment position="end">
-                        <IconButton
-                          onClick={() => setShowPassword(!showPassword)}
-                          edge="end"
-                          sx={{ color: '#6b7280' }}
-                        >
-                          {showPassword ? <VisibilityOff /> : <Visibility />}
-                        </IconButton>
-                      </InputAdornment>
-                    ),
-                  }}
-                />
-                <Box className={`input-underline ${!isLogin && passwordErrors.length > 0 ? 'error' : ''}`} />
-              </Box>
-              {!isLogin && passwordErrors.length > 0 && (
-                <Box className="password-errors">
-                  {passwordErrors.map((err, index) => (
-                    <Typography key={index} variant="caption" className="password-error-text">
-                      {err}
-                    </Typography>
-                  ))}
-                </Box>
-              )}
-            </Box>
-
-            {!isLogin && (
-              <Box className="input-wrapper">
-                <Typography variant="body2" className="input-label">
-                  Re-enter Password
-                </Typography>
-                <Box className={`input-container ${focusedField === 'confirmPassword' ? 'focused' : ''}`}>
-                  <TextField
-                    fullWidth
-                    name="confirmPassword"
-                    type={showConfirmPassword ? "text" : "password"}
-                    value={formData.confirmPassword}
-                    onChange={handleChange}
-                    onFocus={() => setFocusedField('confirmPassword')}
-                    onBlur={() => setFocusedField(null)}
-                    variant="standard"
-                    className="modern-input"
-                    required
-                    error={passwordMatchError.length > 0}
-                    inputProps={{ maxLength: 30 }}
-                    InputProps={{
-                      disableUnderline: true,
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            edge="end"
-                            sx={{ color: '#6b7280' }}
-                          >
-                            {showConfirmPassword ? <VisibilityOff /> : <Visibility />}
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    }}
-                  />
-                  <Box className={`input-underline ${passwordMatchError.length > 0 ? 'error' : ''}`} />
-                </Box>
-                {passwordMatchError && (
-                  <Typography variant="caption" className="password-error-text" sx={{ mt: 0.5 }}>
-                    {passwordMatchError}
-                  </Typography>
-                )}
-              </Box>
-            )}
-
-            <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
-              <Button
-                type="submit"
-                variant="contained"
-                className="login-button"
-                disabled={loading}
-                endIcon={<ArrowForward />}
-              >
-                {loading ? 'Loading...' : (isLogin ? 'Login' : 'Sign Up')}
-              </Button>
-            </Box>
-
-            <Button
-              fullWidth
-              variant="text"
-              onClick={() => {
-                setIsLogin(!isLogin);
-                setMaxLengthError(null);
-              }}
-              className="toggle-auth-button"
-              sx={{ mt: 2 }}
-            >
-              {isLogin ? "Don't have an account? Sign Up" : "Already have an account? Login"}
-            </Button>
-          </form>
-        </Box>
-      </Box>
-    </Box>
+        <Stack direction="row" justifyContent="space-between" flexWrap="wrap" useFlexGap spacing={1}>
+          {mode === 'login' && (
+            <Link component="button" type="button" variant="body2" onClick={() => switchMode('forgot')}>
+              Forgot password?
+            </Link>
+          )}
+          <Link component="button" type="button" variant="body2" onClick={() => switchMode(mode === 'login' ? 'signup' : 'login')}>
+            {mode === 'login' ? 'Create an account' : 'Back to log in'}
+          </Link>
+        </Stack>
+      </Stack>
+    </AuthShell>
   );
 };
 

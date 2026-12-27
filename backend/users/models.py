@@ -1,3 +1,6 @@
+import hashlib
+import secrets
+
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.conf import settings
@@ -17,6 +20,10 @@ class User(AbstractUser):
         null=True,
         storage=None  # None means use DEFAULT_FILE_STORAGE from settings (S3Boto3Storage when MinIO enabled)
     )
+    # Set while this user is a member of someone else's household
+    household_owner = models.ForeignKey(
+        'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='household_members')
+    invite_code = models.CharField(max_length=32, null=True, blank=True, unique=True)
 
     @property
     def profile_image_url(self):
@@ -29,3 +36,25 @@ class User(AbstractUser):
             except Exception:
                 return None
         return None
+
+
+API_KEY_PREFIX = 'mom_'
+
+
+class ApiKey(models.Model):
+    """A long-lived credential for agents. Only its hash is stored."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    name = models.CharField(max_length=100)
+    key_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    @staticmethod
+    def hash(key):
+        # The key is 256 random bits, so a fast unsalted hash is enough
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    @classmethod
+    def create(cls, user, name):
+        key = API_KEY_PREFIX + secrets.token_urlsafe(32)
+        return cls.objects.create(user=user, name=name, key_hash=cls.hash(key)), key

@@ -95,3 +95,12 @@ class RecipeTests(APITestCase):
             process_llm_recipe_extraction.apply(args=(self.recipe.id, 'https://x.test', self.user.id))
         self.assertEqual(seen, [True] * 4)
         self.assertFalse(Recipe.objects.filter(id=self.recipe.id).exists())
+
+
+class SearchTests(APITestCase):
+    def test_partial_word_finds_recipe(self):
+        user = User.objects.create_user(username='searcher', password='s3cret-pass!')
+        Recipe.objects.create(user=user, name='Pancakes', description='')
+        self.client.force_authenticate(user)
+        results = self.client.get('/api/recipes/search/?q=pan').json()['results']
+        self.assertEqual([r['name'] for r in results], ['Pancakes'])

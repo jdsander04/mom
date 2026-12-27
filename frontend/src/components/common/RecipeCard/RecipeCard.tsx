@@ -1,5 +1,5 @@
-import { Card, CardContent, CardMedia, Typography, IconButton, Box } from '@mui/material';
-import { OpenInNew, Restaurant } from '@mui/icons-material';
+import { Box, Card, CardActionArea, IconButton, Typography } from '@mui/material';
+import { OpenInNew, Restaurant, WarningAmber } from '@mui/icons-material';
 
 interface RecipeCardProps {
   title: string;
@@ -9,147 +9,47 @@ interface RecipeCardProps {
   servings: number;
   onClick: () => void;
   sourceUrl?: string;
+  warnings?: string[];
 }
 
-const CARD_STYLES = {
-  position: 'relative',
-  backgroundColor: 'white',
-  border: '1px solid #e0e0e0',
-  borderRadius: '14px',
-  padding: '12px',
-  display: 'flex',
-  alignItems: 'center',
-  cursor: 'pointer',
-  boxShadow: 'none',
-  '&:hover': {
-    boxShadow: 1
-  }
-};
+const clamp = { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' };
+const thumbnail = { width: 88, height: 88, borderRadius: 1, objectFit: 'cover', flexShrink: 0 };
 
-const IMAGE_STYLES = {
-  width: 96,
-  height: 96,
-  borderRadius: '8px',
-  objectFit: 'cover',
-  marginRight: '16px'
-};
-
-const CONTENT_STYLES = {
-  flex: 1,
-  display: 'flex',
-  flexDirection: 'column',
-  justifyContent: 'center',
-  padding: 0,
-  '&:last-child': { paddingBottom: 0 }
-};
-
-const TITLE_STYLES = {
-  fontSize: '16px',
-  fontWeight: 600,
-  color: 'black',
-  display: '-webkit-box',
-  WebkitLineClamp: 2,
-  WebkitBoxOrient: 'vertical',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  wordBreak: 'break-word',
-  lineHeight: '1.4'
-};
-
-const SUBTITLE_STYLES = {
-  fontSize: '14px',
-  fontWeight: 400,
-  color: '#555',
-  marginLeft: '4px',
-  display: '-webkit-box',
-  WebkitLineClamp: 2,
-  WebkitBoxOrient: 'vertical',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  wordBreak: 'break-word'
-};
-
-const METADATA_STYLES = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  fontSize: '13px',
-  color: '#666',
-  whiteSpace: 'nowrap'
-};
-
-const ICON_BUTTON_STYLES = {
-  position: 'absolute',
-  top: '8px',
-  right: '8px',
-  backgroundColor: 'transparent',
-  border: 'none',
-  cursor: 'pointer',
-  color: '#666',
-  padding: '4px',
-  '&:hover': {
-    color: '#333',
-    backgroundColor: 'transparent'
-  }
-};
-
-const RecipeCard = ({ title, subtitle, image, calories, servings, onClick, sourceUrl }: RecipeCardProps) => {
-  const handleIconClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent card click when icon is clicked
-    if (sourceUrl) {
-      window.open(sourceUrl, '_blank', 'noopener,noreferrer');
-    } else {
-      onClick();
-    }
-  };
-
-  return (
-    <Card sx={CARD_STYLES} onClick={onClick}>
+const RecipeCard = ({ title, subtitle, image, calories, servings, onClick, sourceUrl, warnings }: RecipeCardProps) => (
+  <Card sx={{ position: 'relative' }}>
+    <CardActionArea onClick={onClick} sx={{ display: 'flex', justifyContent: 'flex-start', gap: 2, p: 1.5, pr: sourceUrl ? 5 : 1.5, height: '100%' }}>
       {image ? (
-        <CardMedia
-          component="img"
-          sx={IMAGE_STYLES}
-          image={image}
-          alt={title}
-        />
+        <Box component="img" src={image} alt="" sx={thumbnail} />
       ) : (
-        <Box
-          sx={{
-            ...IMAGE_STYLES,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: '#f5f5f5',
-            color: '#999'
-          }}
-        >
-          <Restaurant sx={{ fontSize: '32px' }} />
+        <Box sx={{ ...thumbnail, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'action.hover', color: 'text.disabled' }}>
+          <Restaurant />
         </Box>
       )}
-      <CardContent sx={CONTENT_STYLES}>
-        <Box sx={{ marginBottom: '8px', overflow: 'hidden' }}>
-          <Typography variant="body1" component="div" sx={TITLE_STYLES}>
-            {title}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography variant="subtitle2" sx={clamp}>{title}</Typography>
+        {subtitle && <Typography variant="body2" color="text.secondary" sx={clamp}>{subtitle}</Typography>}
+        {!!warnings?.length && (
+          <Typography variant="caption" sx={{ display: 'flex', gap: 0.5, color: 'warning.dark' }}>
+            <WarningAmber fontSize="inherit" />
+            {warnings.join(' · ')}
           </Typography>
-          {subtitle && (
-            <Typography variant="body2" component="div" sx={SUBTITLE_STYLES}>
-              ({subtitle})
-            </Typography>
-          )}
-        </Box>
-        <Box sx={METADATA_STYLES}>
-          <Typography variant="body2" sx={{ fontSize: '13px', color: '#666' }}>
-            {calories > 0 ? `${calories} kcal` : 'Calories N/A'}
-          </Typography>
-          <Typography variant="body2" sx={{ fontSize: '13px', color: '#666' }}>
-            Serves {servings}
-          </Typography>
-        </Box>
-      </CardContent>
-      <IconButton onClick={handleIconClick} sx={ICON_BUTTON_STYLES} size="small">
-        <OpenInNew sx={{ fontSize: '16px' }} />
+        )}
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+          {calories > 0 ? `${calories} kcal · ` : ''}Serves {servings}
+        </Typography>
+      </Box>
+    </CardActionArea>
+    {sourceUrl && (
+      <IconButton
+        aria-label="View source"
+        size="small"
+        onClick={() => window.open(sourceUrl, '_blank', 'noopener,noreferrer')}
+        sx={{ position: 'absolute', top: 8, right: 8 }}
+      >
+        <OpenInNew fontSize="small" />
       </IconButton>
-    </Card>
-  );
-};
+    )}
+  </Card>
+);
 
 export default RecipeCard;

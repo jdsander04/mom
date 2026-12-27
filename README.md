@@ -18,6 +18,26 @@ Exposed using cloudflared and containerized using podman
 - **User Management**: Secure user authentication and profile management.
 - **Media Storage**: Efficient handling of recipe images and media using S3-compatible storage.
 
+## AI Agents (MCP)
+
+`mcp-server/` lets an AI agent such as Claude use Mom for you: search, add and cook recipes, plan meals, manage the cart, shopping list and pantry, and create Instacart links. It has no account, household, API key or bulk-delete tools.
+
+1. In Mom, open **Profile** and create an API key. It is shown once.
+2. Add the server to Claude Code, replacing `<key>`:
+   ```bash
+   claude mcp add --transport http mom https://mom.js-tiles.dev/mcp --header "Authorization: Bearer <key>"
+   ```
+   For the development stack, use `http://localhost:8100/mcp`.
+
+The server stores no credentials: it passes your key to the API with each request. Delete the key in Profile to cut off access. Recipes imported from the web are untrusted text, so review what your agent does with them.
+
+Settings (environment variables of the `mcp-server` service):
+
+- `MOM_API_URL`: where the REST API is (default `http://backend:8000`).
+- `MCP_ALLOWED_HOSTS`: comma-separated `Host` values to accept, `name:*` for any port. Other hosts get `421`; requests from web pages (with an `Origin` header) get `403`.
+
+Its tests need no running stack: `cd mcp-server && pip install -r requirements.txt && python -m unittest`.
+
 ## Technology Stack
 
 ### Backend
@@ -62,7 +82,7 @@ Exposed using cloudflared and containerized using podman
    docker compose exec backend python manage.py init_minio_bucket
    ```
 
-Services: backend (8000), frontend (5173), PostgreSQL (5432), Redis (6379), MinIO (API 9000, console 9001), plus a Celery worker for background tasks and Celery beat for the weekly trending recipe fetch.
+Services: backend (8000), frontend (5173), MCP server (8100, local only), PostgreSQL (5432), Redis (6379), MinIO (API 9000, console 9001), plus a Celery worker for background tasks and Celery beat for the weekly trending recipe fetch.
 
 - Frontend: http://localhost:5173
 - Backend API: http://localhost:8000/api/
@@ -74,7 +94,7 @@ Services: backend (8000), frontend (5173), PostgreSQL (5432), Redis (6379), MinI
 ./run_prod_podman.sh
 ```
 
-This builds and starts `docker-compose.prod.yml`: nginx serves the frontend on port 8081 and proxies to Gunicorn. The MinIO console is only reachable from the host itself (127.0.0.1:9001). After an update that includes migrations, run `python manage.py migrate` in the backend container. Set the database password in `docker-compose.prod.yml` (it is left blank in the repository) to match `DB_PASSWORD` in `backend/.env`.
+This builds and starts `docker-compose.prod.yml`: nginx serves the frontend on port 8081 and proxies to Gunicorn, and `/mcp` to the MCP server. The MinIO console is only reachable from the host itself (127.0.0.1:9001). After an update that includes migrations, run `python manage.py migrate` in the backend container. Set the database password in `docker-compose.prod.yml` (it is left blank in the repository) to match `DB_PASSWORD` in `backend/.env`.
 
 ## Tests
 
@@ -90,6 +110,7 @@ Swagger UI is served by the backend at `/api/docs/`. A Postman collection (`Mom 
 
 - **backend/**: Django apps (recipes, cart, meal calendar, users, health, diet, preferences) and the `core` project.
 - **frontend/**: React + TypeScript app built with Vite.
+- **mcp-server/**: MCP server for AI agents, a thin layer over the REST API.
 - **docker-compose.yml** / **docker-compose.prod.yml**: development and production stacks.
 
 ## Contribution

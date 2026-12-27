@@ -40,6 +40,16 @@ services:
       - redis
       - backend
 
+  mcp-server:
+    build: ./mcp-server
+    container_name: mcp-server
+    environment:
+      MOM_API_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:8100:8100"
+    depends_on:
+      - backend
+
   frontend:
     build: ./frontend
     container_name: react-frontend
@@ -50,6 +60,7 @@ services:
       - "5173:5173"
     environment:
       - VITE_API_TARGET=http://backend:8000
+      - VITE_MCP_TARGET=http://mcp-server:8100
     depends_on:
       - backend
 

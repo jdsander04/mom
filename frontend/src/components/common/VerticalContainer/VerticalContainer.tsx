@@ -1,15 +1,9 @@
-import styles from './VerticalContainer.module.css'
+import { Stack } from '@mui/material'
 
 interface VerticalContainerProps {
   children: React.ReactNode
 }
 
-const VerticalContainer = ({ children }: VerticalContainerProps) => {
-  return (
-    <div className={styles.container}>
-      {children}
-    </div>
-  )
-}
+const VerticalContainer = ({ children }: VerticalContainerProps) => <Stack spacing={1.5}>{children}</Stack>
 
 export default VerticalContainer

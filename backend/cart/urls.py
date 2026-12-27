@@ -1,7 +1,10 @@
 from django.urls import path
-from . import views
+from . import shopping, views
 
 urlpatterns = [
+    path('shopping-list/', shopping.shopping_list_view, name='shopping_list'),
+    path('pantry/', shopping.pantry, name='pantry'),
+    path('pantry/<int:item_id>/', shopping.pantry_item, name='pantry_item'),
     path('cart/', views.cart_detail, name='cart_detail'),
     path('cart/items/', views.cart_items, name='cart_items'),
     path('cart/recipes/', views.add_recipe_to_cart, name='cart_recipes'),

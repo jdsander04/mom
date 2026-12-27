@@ -1,47 +1,38 @@
-import { useEffect } from 'react';
+import { Button, Snackbar } from '@mui/material';
 import type { CartRecipe, CartItem } from '../types/cart';
-import styles from './UndoPopup.module.css';
-
-interface BulkItem extends CartItem {
-  originalRecipeId: number;
-}
 
 interface UndoPopupProps {
   type: 'recipe' | 'item' | 'bulk';
-  data: CartRecipe | CartItem | BulkItem[];
+  data: CartRecipe | CartItem | CartItem[];
   onUndo: () => void;
   onDismiss: () => void;
 }
 
 export default function UndoPopup({ type, data, onUndo, onDismiss }: UndoPopupProps) {
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      onDismiss();
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [onDismiss]);
-
-  let message = '';
+  let message: string;
   if (type === 'recipe') {
     message = `Removed recipe: ${(data as CartRecipe).name}`;
   } else if (type === 'bulk') {
-    const items = data as BulkItem[];
-    message = `Removed ${items.length} ingredients`;
+    const { length } = data as CartItem[];
+    message = `Removed ${length} ingredient${length === 1 ? '' : 's'}`;
   } else {
     message = `Removed ingredient: ${(data as CartItem).name}`;
   }
 
   return (
-    <div className={styles.popup}>
-      <span className={styles.message}>
-        {message}
-      </span>
-      <button onClick={onUndo} className={styles.undoBtn}>
-        Undo
-      </button>
-      <button onClick={onDismiss} className={styles.dismissBtn}>
-        ×
-      </button>
-    </div>
+    <Snackbar
+      key={message}
+      open
+      autoHideDuration={5000}
+      onClose={(_, reason) => reason !== 'clickaway' && onDismiss()}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      message={message}
+      action={
+        <>
+          <Button color="inherit" size="small" onClick={onUndo}>Undo</Button>
+          <Button color="inherit" size="small" onClick={onDismiss}>Dismiss</Button>
+        </>
+      }
+    />
   );
 }

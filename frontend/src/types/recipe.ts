@@ -31,6 +31,9 @@ export interface Recipe {
   user_id?: number; // ID of the user who owns this recipe
   ready_in_minutes?: number;
   is_trending?: boolean;
+  tags?: string[];
+  last_made_at?: string | null; // ISO date string
+  warnings?: string[]; // "May contain: ..." keyword matches; absence does not mean safe
 }
 
 export interface RecipeSummary {
@@ -50,6 +53,7 @@ export interface CreateRecipeRequest {
   serves?: number;
   ingredients?: Ingredient[];
   steps?: Array<{ description: string }>;
+  tags?: string[];
   file?: File;
 }
 

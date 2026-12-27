@@ -1,202 +1,139 @@
-import { useEffect, useState, useRef } from 'react';
-import { Dialog, DialogContent, Button, IconButton } from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItem,
+  ListItemText, ListSubheader, useMediaQuery, useTheme,
+} from '@mui/material';
+import { Close, Delete } from '@mui/icons-material';
 import { useCartContext } from '../../contexts/CartContext';
 import { apiService } from '../../services/api';
-import type { CartRecipe, CartItem } from '../../types/cart';
+import { formatAmount, shoppingApi } from '../../services/shoppingApi';
+import { getShortErrorMessage, type APIError } from '../../utils/errorHandler';
+import type { ShoppingItem, ShoppingList } from '../../types/cart';
+import EmptyState from '../common/EmptyState';
+import LoadingState from '../common/LoadingState';
+import ErrorState from '../common/ErrorState';
+import { useNotify } from '../common/notify';
 import UndoPopup from '../UndoPopup';
-import {
-  ShoppingCartIcon,
-  ClipboardIcon,
-  UtensilsIcon,
-  CarrotIcon,
-  TrashIcon,
-  PackageIcon,
-  HourglassIcon,
-} from '../Icons';
-import styles from './OrderSummary.module.css';
 
 interface OrderSummaryProps {
   open: boolean;
   onClose: () => void;
-  onConfirmOrder: () => void;
-  selectedProvider: string;
-  undoAction?: any;
-  undoRemoval: () => void;
-  clearUndo: () => void;
 }
 
-interface CombinedIngredient {
-  name: string;
-  quantity: number;
-  unit: string;
-  items: CartItem[];
-}
+export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
+  const { cart, refreshCart, removeBulkItems, undoAction, undoRemoval, clearUndo } = useCartContext();
+  const notify = useNotify();
+  const fullScreen = useMediaQuery(useTheme().breakpoints.down('sm'));
+  const [list, setList] = useState<ShoppingList | null>(null);
+  const [error, setError] = useState('');
+  const [ordering, setOrdering] = useState(false);
+  const latest = useRef(0);
 
-export default function OrderSummary({ open, onClose, onConfirmOrder, selectedProvider, undoAction, undoRemoval, clearUndo }: OrderSummaryProps) {
-  const { cart, loading, refreshCart, removeItem } = useCartContext();
-  const [instacartLoading, setInstacartLoading] = useState(false);
-  const hasRefreshedRef = useRef(false);
+  // The server merges duplicates and leaves out the pantry, exactly as sent to Instacart.
+  const load = useCallback(async () => {
+    const request = ++latest.current;
+    try {
+      const data = await shoppingApi.getList();
+      if (request !== latest.current) return;
+      setList(data);
+      setError('');
+    } catch (e) {
+      if (request === latest.current) setError(getShortErrorMessage(e as APIError));
+    }
+  }, []);
 
   useEffect(() => {
-    if (open && !hasRefreshedRef.current) {
-      refreshCart();
-      hasRefreshedRef.current = true;
-    } else if (!open) {
-      hasRefreshedRef.current = false;
-    }
+    if (open) refreshCart();
   }, [open, refreshCart]);
 
-  const combineIngredients = (): CombinedIngredient[] => {
-    const combined: { [key: string]: CombinedIngredient } = {};
+  useEffect(() => {
+    if (open) load();
+  }, [open, cart, load]);
 
-    cart.recipes.forEach((recipe: CartRecipe) => {
-      recipe.ingredients.forEach((item: CartItem) => {
-        const key = `${item.name}-${item.unit}`;
-        if (combined[key]) {
-          combined[key].quantity += item.quantity;
-          combined[key].items.push(item);
-        } else {
-          combined[key] = {
-            name: item.name,
-            quantity: item.quantity,
-            unit: item.unit,
-            items: [item]
-          };
-        }
-      });
-    });
-
-    return Object.values(combined);
-  };
-
-  const removeIngredient = async (ingredient: CombinedIngredient) => {
+  const removeIngredient = async (ingredient: ShoppingItem) => {
     try {
-      await Promise.all(ingredient.items.map(item => removeItem(item.id)));
-      await refreshCart();
-    } catch (error) {
-      console.log('Some items may have already been removed');
+      await removeBulkItems(ingredient.item_ids);
+    } catch (e) {
+      notify(getShortErrorMessage(e as APIError), 'error');
     }
+    load();
   };
 
-  const handleConfirmOrder = async () => {
-    if (selectedProvider === 'instacart') {
-      setInstacartLoading(true);
-      try {
-        const response = await apiService.post('/cart/instacart/');
-        if (response.data.success && response.data.redirect_url) {
-          window.open(response.data.redirect_url, '_blank', 'noopener,noreferrer');
-        }
-      } catch (error) {
-        console.error('Failed to create Instacart recipe:', error);
-        alert('Failed to create Instacart recipe. Please try again.');
-      } finally {
-        setInstacartLoading(false);
-      }
+  const order = async () => {
+    setOrdering(true);
+    try {
+      const { data } = await apiService.post('/cart/instacart/');
+      if (!data.success || !data.redirect_url) throw new Error('No Instacart link returned');
+      window.open(data.redirect_url, '_blank', 'noopener,noreferrer');
+      onClose();
+    } catch {
+      notify('Failed to create the Instacart list. Please try again.', 'error');
+    } finally {
+      setOrdering(false);
     }
-    onConfirmOrder();
   };
-
-  const combinedIngredients = combineIngredients();
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth className={styles.dialog}>
-      <div className={styles.header}>
-        <div className={styles.titleSection}>
-          <h2 className={styles.title}>
-            <ShoppingCartIcon size={24} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '8px' }} />
-            Order Summary
-          </h2>
-          <p className={styles.subtitle}>Review your final shopping list</p>
-        </div>
-        <IconButton onClick={onClose} className={styles.closeButton}>
-          <CloseIcon />
-        </IconButton>
-      </div>
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        Order summary
+        <IconButton onClick={onClose} aria-label="Close"><Close /></IconButton>
+      </DialogTitle>
 
-      <DialogContent className={styles.content}>
-        {loading ? (
-          <div className={styles.loading}>Loading...</div>
+      <DialogContent dividers>
+        {error && <ErrorState message={error} onRetry={load} />}
+        {!list ? (
+          !error && <LoadingState />
         ) : (
           <>
-            <div className={styles.recipesSection}>
-              <h3 className={styles.sectionTitle}>
-                <ClipboardIcon size={18} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '6px' }} />
-                Recipes ({cart.recipes.length})
-              </h3>
-              <div className={styles.recipesList}>
-                {cart.recipes.map((recipe: CartRecipe) => (
-                  <div key={recipe.recipe_id} className={styles.recipeItem}>
-                    <div className={styles.recipeIcon}>
-                      <UtensilsIcon size={24} />
-                    </div>
-                    <div className={styles.recipeInfo}>
-                      <span className={styles.recipeName}>{recipe.name}</span>
-                      <span className={styles.servingSize}>{recipe.serving_size} servings • {recipe.ingredients.length} ingredients</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <List dense disablePadding subheader={<ListSubheader disableGutters>Recipes ({cart.recipes.length})</ListSubheader>}>
+              {cart.recipes.map(recipe => (
+                <ListItem key={recipe.recipe_id} disableGutters>
+                  <ListItemText primary={recipe.name} secondary={`× ${recipe.serving_size} recipe`} />
+                </ListItem>
+              ))}
+            </List>
 
-            <div className={styles.ingredientsSection}>
-              <h3 className={styles.sectionTitle}>
-                <CarrotIcon size={18} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '6px' }} />
-                Shopping List ({combinedIngredients.length} items)
-              </h3>
-              <div className={styles.ingredientsList}>
-                {combinedIngredients.map((ingredient) => (
-                  <div key={`${ingredient.name}-${ingredient.unit}`} className={styles.ingredientItem}>
-                    <div className={styles.ingredientInfo}>
-                      <span className={styles.ingredientName}>{ingredient.name}</span>
-                      <span className={styles.ingredientQuantity}>
-                        {ingredient.quantity.toFixed(1)} {ingredient.unit}
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => removeIngredient(ingredient)}
-                      className={styles.removeButton}
-                      title="Remove ingredient"
-                    >
-                      <TrashIcon size={18} />
-                    </button>
-                  </div>
+            {list.items.length === 0 ? (
+              <Box sx={{ mt: 2 }}><EmptyState title="Nothing to order" /></Box>
+            ) : (
+              <List dense disablePadding subheader={<ListSubheader disableGutters>Items to order ({list.items.length})</ListSubheader>}>
+                {list.items.map(item => (
+                  <ListItem
+                    key={item.item_ids.join('-')}
+                    disableGutters
+                    divider
+                    secondaryAction={
+                      <IconButton edge="end" aria-label={`Remove ${item.name}`} onClick={() => removeIngredient(item)}>
+                        <Delete fontSize="small" />
+                      </IconButton>
+                    }
+                  >
+                    <ListItemText primary={item.name} secondary={formatAmount(item.quantity, item.unit)} />
+                  </ListItem>
                 ))}
-              </div>
-            </div>
+              </List>
+            )}
+
+            {list.in_pantry.length > 0 && (
+              <ListItemText
+                sx={{ mt: 2 }}
+                secondary={`Not ordered, already in your pantry: ${list.in_pantry.map(i => i.name).join(', ')}`}
+              />
+            )}
           </>
         )}
       </DialogContent>
 
-      <div className={styles.actions}>
-        <Button onClick={onClose} className={styles.cancelButton}>Cancel</Button>
-        <Button
-          variant="contained"
-          onClick={handleConfirmOrder}
-          disabled={loading || instacartLoading || cart.recipes.length === 0}
-          className={styles.orderButton}
-        >
-          {instacartLoading ? (
-            <>
-              <HourglassIcon size={16} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '6px' }} />
-              Creating List...
-            </>
-          ) : (
-            <>
-              <PackageIcon size={16} style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: '6px' }} />
-              Order with {selectedProvider.charAt(0).toUpperCase() + selectedProvider.slice(1)}
-            </>
-          )}
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={order} loading={ordering} disabled={!list?.items.length}>
+          Order with Instacart
         </Button>
-      </div>
+      </DialogActions>
 
       {undoAction && (
-        <UndoPopup
-          type={undoAction.type}
-          data={undoAction.data}
-          onUndo={undoRemoval}
-          onDismiss={clearUndo}
-        />
+        <UndoPopup type={undoAction.type} data={undoAction.data} onUndo={undoRemoval} onDismiss={clearUndo} />
       )}
     </Dialog>
   );

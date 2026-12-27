@@ -44,6 +44,18 @@ services:
       - backend
     restart: always
 
+  mcp-server:
+    build: ./mcp-server
+    container_name: mcp-server-prod
+    environment:
+      MOM_API_URL: http://backend:8000
+      # Host headers accepted on /mcp; add yours if you reach the app by another name
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mom.js-tiles.dev,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
+    depends_on:
+      - backend
+    restart: always
+    # No ports exposed: nginx proxies /mcp
+
   frontend:
     build:
       context: ./frontend
@@ -55,6 +67,7 @@ services:
       - static_volume:/app/staticfiles:Z # Mount static files to serve
     depends_on:
       - backend
+      - mcp-server
     restart: always
 
   db:

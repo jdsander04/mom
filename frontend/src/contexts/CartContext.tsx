@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { apiService } from '../services/api';
+import { useNotify } from '../components/common/notify';
 import type { Cart, CartRecipe, CartItem } from '../types/cart';
 
 interface BulkItem extends CartItem {
@@ -29,6 +30,7 @@ interface CartContextType {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useCartContext = () => {
   const context = useContext(CartContext);
   if (!context) {
@@ -42,6 +44,7 @@ interface CartProviderProps {
 }
 
 export const CartProvider = ({ children }: CartProviderProps) => {
+  const notify = useNotify();
   const [cart, setCart] = useState<Cart>({ recipes: [] });
   const [loading, setLoading] = useState(true);
   const [undoAction, setUndoAction] = useState<UndoAction | null>(null);
@@ -50,13 +53,13 @@ export const CartProvider = ({ children }: CartProviderProps) => {
     try {
       const cartData = await apiService.getCart();
       setCart(cartData || { recipes: [] });
-    } catch (error) {
-      console.error('Failed to load cart:', error);
+    } catch {
       setCart({ recipes: [] });
+      notify("Couldn't load your cart", 'error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [notify]);
 
   const removeRecipe = async (recipeId: number) => {
     const removedRecipe = cart.recipes.find(recipe => recipe.recipe_id === recipeId);
@@ -72,7 +75,6 @@ export const CartProvider = ({ children }: CartProviderProps) => {
     try {
       await apiService.removeRecipeFromCart(recipeId);
     } catch (error) {
-      console.error('Failed to remove recipe:', error);
       await refreshCart(); // Revert on error
       throw error;
     }
@@ -107,34 +109,21 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       await apiService.removeItemFromCart(itemId);
       // Don't refresh cart here - let undo handle it
     } catch (error) {
-      console.error('Failed to remove item:', error);
       await refreshCart(); // Revert on error
       throw error;
     }
   };
 
   const updateServingSize = async (recipeId: number, servingSize: number) => {
-    try {
-      await apiService.updateRecipeServingSize(recipeId, servingSize);
-    } catch (error) {
-      console.error('Failed to update serving size:', error);
-      throw error;
-    }
+    await apiService.updateRecipeServingSize(recipeId, servingSize);
   };
 
   const updateItemQuantity = async (itemId: number, quantity: number) => {
-    try {
-      await apiService.updateItemQuantity(itemId, quantity);
-    } catch (error) {
-      console.error('Failed to update quantity:', error);
-      throw error;
-    }
+    await apiService.updateItemQuantity(itemId, quantity);
   };
 
   const undoRemoval = async () => {
     if (!undoAction) return;
-
-    console.log('Undoing removal:', undoAction);
 
     try {
       if (undoAction.type === 'recipe') {
@@ -167,10 +156,8 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       } else if (undoAction.type === 'bulk') {
         // Restore multiple items via API
         const items = undoAction.data as BulkItem[];
-        console.log('Restoring bulk items:', items);
         for (const item of items) {
           if (item.recipe_ingredient_id && item.originalRecipeId) {
-            console.log('Restoring item:', item.name, 'to recipe:', item.originalRecipeId);
             await apiService.addItemToCart(item.originalRecipeId, item.recipe_ingredient_id, item.quantity);
           }
         }
@@ -183,21 +170,21 @@ export const CartProvider = ({ children }: CartProviderProps) => {
       }
       setUndoAction(null);
       await refreshCart();
-    } catch (error) {
-      console.error('Failed to undo removal:', error);
+    } catch {
+      notify("Couldn't undo the removal", 'error');
       await refreshCart(); // Revert local changes on error
     }
   };
 
-  const clearUndo = () => {
+  const clearUndo = useCallback(() => {
     setUndoAction(null);
     // Refresh cart when undo is cleared to sync with backend
     refreshCart();
-  };
+  }, [refreshCart]);
 
   useEffect(() => {
     refreshCart();
-  }, []);
+  }, [refreshCart]);
 
   const removeBulkItems = async (itemIds: number[]) => {
     const removedItems: BulkItem[] = [];
@@ -206,7 +193,6 @@ export const CartProvider = ({ children }: CartProviderProps) => {
     for (const recipe of cart.recipes) {
       for (const item of recipe.ingredients) {
         if (itemIds.includes(item.id)) {
-          console.log('Adding item to bulk removal:', item);
           removedItems.push({ ...item, originalRecipeId: recipe.recipe_id });
         }
       }
@@ -214,7 +200,6 @@ export const CartProvider = ({ children }: CartProviderProps) => {
 
     if (removedItems.length === 0) return;
 
-    console.log('Setting bulk undo action with items:', removedItems);
     setUndoAction({ type: 'bulk', data: removedItems });
 
     // Optimistic update
@@ -231,7 +216,6 @@ export const CartProvider = ({ children }: CartProviderProps) => {
         await apiService.removeItemFromCart(itemId);
       }
     } catch (error) {
-      console.error('Failed to remove items:', error);
       await refreshCart(); // Revert on error
       throw error;
     }

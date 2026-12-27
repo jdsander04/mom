@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.authtoken.models import Token
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import status
+from core.authentication import NotApiKey
 from core.error_handlers import (
     APIError, ErrorCodes, handle_file_upload_error, safe_api_call
 )
@@ -48,7 +49,7 @@ def _user_data(user):
     responses={201: {'description': 'User created successfully'}, 400: {'description': 'Username already exists'}},
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([AllowAny, NotApiKey])
 @safe_api_call
 def signup(request):
     username = request.data.get('username')
@@ -131,7 +132,7 @@ def signup(request):
     responses={200: {'description': 'Token returned on valid credentials'}, 401: {'description': 'Invalid credentials'}},
 )
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([AllowAny, NotApiKey])
 @safe_api_call
 def login(request):
     username = request.data.get('username')
@@ -172,7 +173,7 @@ def login(request):
     responses={200: {'description': 'Logged out successfully'}}
 )
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, NotApiKey])
 def logout(request):
     request.user.auth_token.delete()
     return Response({'message': 'Logged out successfully'}, status=status.HTTP_200_OK)
@@ -182,7 +183,7 @@ def logout(request):
     responses={204: {'description': 'Account deleted successfully'}}
 )
 @api_view(['DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, NotApiKey])
 def delete_account(request):
     user = request.user
     user.delete()

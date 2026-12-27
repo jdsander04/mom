@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Count, F, Q
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 from PIL import Image
@@ -21,6 +22,8 @@ from core.error_handlers import (
     handle_file_upload_error, safe_api_call
 )
 from core.media_utils import get_storage_url, get_media_url
+from users.household import data_user
+from .allergens import Warnings
 from .models import Recipe, TrendingRecipe
 from .services import (
     MAX_DECIMAL, extracted_contents, extracted_serves, is_public_url, parse_serves_value,
@@ -31,8 +34,22 @@ from .tasks import process_llm_recipe_extraction, process_ocr_recipe_extraction
 logger = logging.getLogger(__name__)
 
 
-def _recipe_to_dict(recipe: Recipe, include_related=True) -> dict:
-    """Convert a Recipe model instance to a dictionary for API responses."""
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 30
+
+
+def _personal_fields(recipe: Recipe, user) -> dict:
+    """Favorite, tags and last made date, blank for anyone outside the recipe's household."""
+    mine = user is not None and user.is_authenticated and recipe.user_id == data_user(user).id
+    return {
+        'favorite': mine and recipe.favorite,
+        'tags': recipe.tags if mine else [],
+        'last_made_at': recipe.last_made_at.isoformat() if mine and recipe.last_made_at else None,
+    }
+
+
+def _recipe_to_dict(recipe: Recipe, user, warnings: Warnings, include_related=True) -> dict:
+    """Convert a Recipe model instance to a dictionary for API responses, as seen by `user`."""
     data = {
         'id': recipe.id,
         'name': recipe.name,
@@ -42,7 +59,8 @@ def _recipe_to_dict(recipe: Recipe, include_related=True) -> dict:
         'date_added': recipe.date_added.isoformat() if recipe.date_added else None,
         'serves': recipe.serves,
         'times_made': recipe.times_made,
-        'favorite': recipe.favorite,
+        **_personal_fields(recipe, user),
+        'warnings': warnings.for_recipe(recipe),
         'user_id': recipe.user_id,
         'is_trending': recipe.is_trending,
     }
@@ -108,6 +126,23 @@ def _clean_steps(value) -> list:
     ]
 
 
+def _clean_tags(data) -> list:
+    # Multipart bodies send one `tags` field per tag
+    value = data.getlist('tags') if hasattr(data, 'getlist') else data.get('tags', [])
+    if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
+        raise _invalid('tags', 'Must be a list of strings.')
+    tags = {}
+    for tag in value:
+        tag = ' '.join(tag.split())
+        if len(tag) > MAX_TAG_LENGTH:
+            raise _invalid('tags', f'Each tag must be at most {MAX_TAG_LENGTH} characters.')
+        if tag:
+            tags.setdefault(tag.lower(), tag)
+    if len(tags) > MAX_TAGS:
+        raise _invalid('tags', f'At most {MAX_TAGS} tags.')
+    return list(tags.values())
+
+
 def _require_object(data):
     if not hasattr(data, 'get'):
         raise _invalid('body', 'Request body must be an object.')
@@ -134,8 +169,13 @@ def _invalid_url(details):
     ).to_response()
 
 
-def _processing_response(recipe):
-    return Response({**_recipe_to_dict(recipe), 'status': 'processing'}, status=201)
+def _created_response(request, recipe, **extra):
+    data = _recipe_to_dict(recipe, request.user, Warnings(request.user))
+    return Response({**data, **extra}, status=201)
+
+
+def _processing_response(request, recipe):
+    return _created_response(request, recipe, status='processing')
 
 
 def _create_from_url(request):
@@ -145,22 +185,25 @@ def _create_from_url(request):
     if not is_public_url(url):
         return _invalid_url(f'URL must be a public http:// or https:// address. Received: {url}')
 
+    tags = _clean_tags(request.data)
     data = recipe_from_url(url)
     if data is None:
         # Scraper couldn't handle it: create a placeholder and let the LLM task fill it in
         recipe = Recipe.objects.create(
-            user=request.user,
+            user=data_user(request.user),
+            tags=tags,
             name='Processing recipe...',
             description='Recipe extraction in progress. Please wait.',
             source_url=url,
         )
-        process_llm_recipe_extraction.delay(recipe_id=recipe.id, url=url, user_id=request.user.id)
-        return _processing_response(recipe)
+        process_llm_recipe_extraction.delay(recipe_id=recipe.id, url=url, user_id=recipe.user_id)
+        return _processing_response(request, recipe)
 
     ingredients, steps, nutrients = extracted_contents(data)
     with transaction.atomic():
         recipe = Recipe.objects.create(
-            user=request.user,
+            user=data_user(request.user),
+            tags=tags,
             name=str(data.get('title') or data.get('name') or 'Untitled Recipe')[:255],
             description=data.get('description') or '',
             image_url=data.get('image') or '',
@@ -168,7 +211,7 @@ def _create_from_url(request):
             serves=extracted_serves(data),
         )
         save_recipe_contents(recipe, ingredients, steps, nutrients)
-    return Response(_recipe_to_dict(recipe), status=201)
+    return _created_response(request, recipe)
 
 
 def _create_from_file(request):
@@ -189,6 +232,8 @@ def _create_from_file(request):
             'type', file.name, allowed_types=['PNG', 'JPEG', 'GIF', 'WEBP', 'BMP']
         ).to_response()
 
+    tags = _clean_tags(request.data)
+
     # Extension comes from the image content, never from the client's file name
     extension = 'jpeg' if image_format == 'mpo' else image_format
     file_name = f"recipe_images/{request.user.id}_{str(uuid.uuid4())[:8]}.{extension}"
@@ -200,13 +245,14 @@ def _create_from_file(request):
         return handle_file_upload_error('upload', file.name).to_response()
 
     recipe = Recipe.objects.create(
-        user=request.user,
+        user=data_user(request.user),
+        tags=tags,
         name='Processing recipe from image...',
         description='Recipe OCR extraction in progress. Please wait.',
         image_url=image_url,
     )
-    process_ocr_recipe_extraction.delay(recipe_id=recipe.id, image_path=saved_path, user_id=request.user.id)
-    return _processing_response(recipe)
+    process_ocr_recipe_extraction.delay(recipe_id=recipe.id, image_path=saved_path, user_id=recipe.user_id)
+    return _processing_response(request, recipe)
 
 
 def _create_explicit(request):
@@ -218,18 +264,20 @@ def _create_explicit(request):
     ingredients = _clean_ingredients(request.data.get('ingredients', []))
     steps = _clean_steps(request.data.get('steps', []))
     description = _text(request.data.get('description'), 'description')
+    tags = _clean_tags(request.data)
     image_url = _text(request.data.get('image_url'), 'image_url') or None
 
     with transaction.atomic():
         recipe = Recipe.objects.create(
-            user=request.user,
+            user=data_user(request.user),
+            tags=tags,
             name=name,
             description=description,
             image_url=image_url,
             serves=parse_serves_value(request.data.get('serves')),
         )
         save_recipe_contents(recipe, ingredients, steps)
-    return Response(_recipe_to_dict(recipe), status=201)
+    return _created_response(request, recipe)
 
 
 _CREATORS = {'url': _create_from_url, 'file': _create_from_file, 'explicit': _create_explicit}
@@ -329,8 +377,15 @@ _CREATORS = {'url': _create_from_url, 'file': _create_from_file, 'explicit': _cr
 @safe_api_call
 def recipe_list(request):
     if request.method == 'GET':
-        recipes = Recipe.objects.filter(user=request.user).values('id', 'name', 'favorite')
-        return Response({'recipes': list(recipes)})
+        warnings = Warnings(request.user)
+        recipes = Recipe.objects.filter(user=data_user(request.user)).order_by('id').prefetch_related('ingredients')
+        return Response({'recipes': [{
+            'id': recipe.id,
+            'name': recipe.name,
+            **_personal_fields(recipe, request.user),
+            'times_made': recipe.times_made,
+            'warnings': warnings.for_recipe(recipe),
+        } for recipe in recipes]})
 
     _require_object(request.data)
     source = request.data.get('recipe_source')
@@ -376,6 +431,7 @@ def recipe_list(request):
                 'name': {'type': 'string', 'description': 'Recipe name'},
                 'description': {'type': 'string', 'description': 'Recipe description'},
                 'serves': {'type': 'integer', 'description': 'Number of servings'},
+                'tags': {'type': 'array', 'items': {'type': 'string'}},
                 'ingredients': {
                     'type': 'array',
                     'description': 'Updated ingredients list',
@@ -418,9 +474,9 @@ def recipe_detail(request, recipe_id):
         return handle_not_found_error("Recipe", recipe_id).to_response()
 
     if request.method == 'GET':
-        return Response(_recipe_to_dict(recipe))
+        return Response(_recipe_to_dict(recipe, request.user, Warnings(request.user)))
 
-    if recipe.is_trending or recipe.user_id != request.user.id:
+    if recipe.is_trending or recipe.user_id != data_user(request.user).id:
         action = 'modify' if request.method == 'PATCH' else 'delete'
         return handle_permission_denied_error(action, 'recipe').to_response()
 
@@ -445,6 +501,8 @@ def recipe_detail(request, recipe_id):
         recipe.favorite = str(favorite).lower() not in ('', 'false', '0')
     if serves is not None:
         recipe.serves = parse_serves_value(serves)
+    if 'tags' in request.data:
+        recipe.tags = _clean_tags(request.data)
     if ingredients is not None:
         ingredients = _clean_ingredients(ingredients)
     if steps is not None:
@@ -486,10 +544,14 @@ def recipe_made(request, recipe_id):
     # F() so concurrent requests don't lose increments
     if not Recipe.objects.filter(id=recipe_id).update(times_made=F('times_made') + 1):
         return handle_not_found_error("Recipe", recipe_id).to_response()
+    # The date is household history, so only the household that owns the recipe sets it
+    Recipe.objects.filter(id=recipe_id, user=data_user(request.user)).update(last_made_at=timezone.now())
 
+    recipe = Recipe.objects.get(id=recipe_id)
     return Response({
         'message': 'Recipe made count updated',
-        'times_made': Recipe.objects.values_list('times_made', flat=True).get(id=recipe_id)
+        'times_made': recipe.times_made,
+        'last_made_at': _personal_fields(recipe, request.user)['last_made_at'],
     })
 
 
@@ -524,7 +586,7 @@ def recipe_copy(request, recipe_id):
 
     # Check if user already has this recipe (by name or same recipe)
     # This is optional - we could allow multiple copies if desired
-    existing = Recipe.objects.filter(user=request.user, name=source_recipe.name).first()
+    existing = Recipe.objects.filter(user=data_user(request.user), name=source_recipe.name).first()
     if existing:
         return Response({
             'id': existing.id,
@@ -534,7 +596,7 @@ def recipe_copy(request, recipe_id):
     
     with transaction.atomic():
         copied_recipe = Recipe.objects.create(
-            user=request.user,
+            user=data_user(request.user),
             name=source_recipe.name,
             description=source_recipe.description,
             image_url=source_recipe.image_url,
@@ -614,6 +676,10 @@ def _fuzzy_match_score(query_words, text_words, fuzziness):
                     levenshtein_similarity = 1 - (distance / max_len) if max_len > 0 else 0
                     similarity = max(similarity, levenshtein_similarity)
                 
+                # A partly typed word ("pan") should find "pancakes"
+                if len(query_word) >= 3 and query_word.lower() in text_word.lower():
+                    similarity = 1.0
+
                 best_match = max(best_match, similarity)
             
             # Consider it a match if similarity is above threshold
@@ -706,7 +772,7 @@ def recipe_search(request):
     
     query_words = re.findall(r'\b\w+\b', query.lower())
     scored_recipes = []
-    for recipe in Recipe.objects.filter(user=request.user):
+    for recipe in Recipe.objects.filter(user=data_user(request.user)).prefetch_related('ingredients'):
         text_words = re.findall(r'\b\w+\b', f"{recipe.name} {recipe.description}".lower())
         score = _fuzzy_match_score(query_words, text_words, fuzziness)
         if score > 0:
@@ -716,8 +782,9 @@ def recipe_search(request):
     scored_recipes.sort(key=lambda x: (-x[1], -x[0].times_made, -x[0].date_added.timestamp()))
 
     results = []
+    warnings = Warnings(request.user)
     for recipe, score in scored_recipes[:limit]:
-        data = _recipe_to_dict(recipe, include_related=False)
+        data = _recipe_to_dict(recipe, request.user, warnings, include_related=False)
         del data['serves']
         results.append({**data, 'score': round(score, 3)})
 
@@ -775,6 +842,7 @@ def recipe_popular(request):
     Only returns recipes with unique source_urls, keeping the oldest recipe for each source_url.
     """
     limit = _limit_param(request, 10)
+    warnings = Warnings(request.user)
 
     # Prefer trending recipes if available
     latest_trending = TrendingRecipe.objects.order_by('-week').first()
@@ -782,7 +850,7 @@ def recipe_popular(request):
         trending = TrendingRecipe.objects.filter(
             week=latest_trending.week
         ).select_related('recipe').order_by('position')[:limit]
-        results = [_recipe_to_dict(t.recipe, include_related=False) for t in trending]
+        results = [_recipe_to_dict(t.recipe, request.user, warnings, include_related=False) for t in trending]
         return Response({'results': results, 'total': len(results)})
 
     # Fallback: most made, keeping only the oldest recipe for each source_url
@@ -799,7 +867,7 @@ def recipe_popular(request):
 
     results = []
     for recipe in recipes:
-        data = _recipe_to_dict(recipe, include_related=False)
+        data = _recipe_to_dict(recipe, request.user, warnings, include_related=False)
         del data['favorite']
         results.append(data)
 
@@ -877,9 +945,10 @@ def trending_recipes_list(request):
     if not trending:
         return Response({'error': f'No trending recipes found for week {week}'}, status=404)
 
+    warnings = Warnings(request.user)
     recipes_data = [
         {
-            **_recipe_to_dict(t.recipe),
+            **_recipe_to_dict(t.recipe, request.user, warnings),
             'spoonacular_id': t.spoonacular_id,
             'ready_in_minutes': t.ready_in_minutes,
             'position': t.position,

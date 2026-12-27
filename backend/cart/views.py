@@ -15,9 +15,11 @@ import requests
 import os
 import logging
 
+from users.household import data_user
 from .models import Cart, CartItem, CartRecipe
 from .order_models import OrderHistory
 from .services import add_ingredients_to_cart
+from .shopping import shopping_list
 from health.models import Budget
 from recipes.models import Ingredient, Recipe
 from meal_calendar.models import MealPlan
@@ -106,6 +108,7 @@ def _add_meal_plans(user, dates):
 						cr.save()
 						for ci in cart.items.filter(recipe_ingredient__recipe=recipe).select_related('recipe_ingredient'):
 							ci.quantity = ci.recipe_ingredient.quantity * cr.serving_size
+							ci.checked = False
 							ci.save()
 						added_recipes.append(f"{recipe.name} (scaled to {float(cr.serving_size)}x)")
 
@@ -138,24 +141,6 @@ def _instacart_error_details(response):
 	}.get(response.status_code, f"Instacart API returned an error: {error_msg}")
 
 
-def normalize_ingredient_for_instacart(name: str) -> str:
-	"""Normalize ingredient names for Instacart shopping.
-	
-	Maps specific ingredient variations to their base form.
-	For example: 'egg yolk' -> 'eggs', 'egg' -> 'eggs'
-	"""
-	name_lower = name.lower().strip()
-	
-	if 'egg yolk' in name_lower:
-		return 'eggs'
-	if name_lower == 'egg':
-		return 'eggs'
-	if name_lower == 'pepper':
-		return 'black pepper'
-	
-	return name
-
-
 class OrderHistorySerializer(serializers.ModelSerializer):
 	class Meta:
 		model = OrderHistory
@@ -171,7 +156,7 @@ class OrderHistorySerializer(serializers.ModelSerializer):
 @permission_classes([IsAuthenticated])
 @authentication_classes([BearerTokenAuthentication])
 def cart_detail(request):
-	cart, _ = Cart.objects.get_or_create(user=request.user)
+	cart, _ = Cart.objects.get_or_create(user=data_user(request.user))
 	recipes = []
 	for cr in cart.recipes.select_related('recipe').all():
 		ingredients = [
@@ -180,6 +165,7 @@ def cart_detail(request):
 				'name': ci.name,
 				'quantity': float(ci.quantity),
 				'unit': ci.unit,
+				'checked': ci.checked,
 				'recipe_ingredient_id': ci.recipe_ingredient_id,
 			}
 			for ci in cart.items.filter(recipe_ingredient__recipe=cr.recipe)
@@ -242,7 +228,7 @@ def cart_detail(request):
 @safe_api_call
 @transaction.atomic
 def cart_items(request):
-	cart, _ = Cart.objects.get_or_create(user=request.user)
+	cart, _ = Cart.objects.get_or_create(user=data_user(request.user))
 
 	if request.method == 'POST':
 		data = request.data
@@ -276,7 +262,7 @@ def cart_items(request):
 			).to_response()
 
 		try:
-			recipe = Recipe.objects.get(id=recipe_id, user=request.user)
+			recipe = Recipe.objects.get(id=recipe_id, user=data_user(request.user))
 		except (Recipe.DoesNotExist, ValueError, TypeError):
 			return handle_not_found_error("Recipe", recipe_id).to_response()
 
@@ -292,6 +278,7 @@ def cart_items(request):
 		ci = cart.items.filter(recipe_ingredient=recipe_ingredient).first()
 		if ci:
 			ci.quantity += quantity
+			ci.checked = False
 			ci.save()
 		else:
 			ci = CartItem.objects.create(
@@ -356,6 +343,7 @@ def cart_items(request):
 				'removed': True
 			})
 		else:
+			ci.checked = ci.checked and quantity <= ci.quantity
 			ci.quantity = quantity
 			ci.save()
 			return Response({
@@ -437,7 +425,7 @@ def cart_items(request):
 @safe_api_call
 @transaction.atomic
 def add_recipe_to_cart(request):
-	cart, _ = Cart.objects.get_or_create(user=request.user)
+	cart, _ = Cart.objects.get_or_create(user=data_user(request.user))
 	
 	if request.method == 'POST':
 		recipe_id = request.data.get('recipe_id')
@@ -456,7 +444,7 @@ def add_recipe_to_cart(request):
 			return error
 		
 		try:
-			recipe = Recipe.objects.get(id=recipe_id, user=request.user)
+			recipe = Recipe.objects.get(id=recipe_id, user=data_user(request.user))
 		except (Recipe.DoesNotExist, ValueError, TypeError):
 			return handle_not_found_error("Recipe", recipe_id).to_response()
 
@@ -522,6 +510,7 @@ def add_recipe_to_cart(request):
 		updated_items = 0
 		for ci in cart.items.filter(recipe_ingredient__recipe_id=recipe_id):
 			ci.quantity = ci.quantity * scale_factor
+			ci.checked = ci.checked and scale_factor <= 1
 			ci.save()
 			updated_items += 1
 		
@@ -633,35 +622,21 @@ def create_instacart_list(request):
 	Create Instacart Shopping List
 	
 	Creates a shopping list on Instacart using the current cart contents.
-	Combines ingredients with the same name and unit, then sends them to
+	Sends the merged shopping list (without pantry items) to
 	Instacart's API to generate a shopping list link.
 	
 	Returns:
 		- success: Boolean indicating if the operation was successful
 		- redirect_url: URL to the created Instacart shopping list
 	"""
-	cart, _ = Cart.objects.get_or_create(user=request.user)
-	
-	# Get combined ingredients
-	combined = {}
-	for cr in cart.recipes.select_related('recipe').all():
-		for ci in cart.items.filter(recipe_ingredient__recipe=cr.recipe):
-			normalized_name = normalize_ingredient_for_instacart(ci.name)
-			key = f"{normalized_name}-{ci.unit}"
-			if key in combined:
-				combined[key]['quantity'] += float(ci.quantity)
-			else:
-				combined[key] = {
-					'name': normalized_name,
-					'quantity': float(ci.quantity),
-					'unit': ci.unit
-				}
+	cart, _ = Cart.objects.get_or_create(user=data_user(request.user))
+	to_buy, _ = shopping_list(data_user(request.user))
 
-	if not combined:
+	if not to_buy:
 		return APIError(
 			error_code=ErrorCodes.VALIDATION_ERROR,
 			message="Cart is empty",
-			details="Add at least one recipe to your cart before creating a shopping list."
+			details="There is nothing to buy. Add a recipe to your cart, or check what is marked as in your pantry."
 		).to_response()
 
 	api_key = os.getenv('INSTACART_API_KEY')
@@ -692,12 +667,12 @@ def create_instacart_list(request):
 		# Multiple recipes - create combined title
 		current_date = datetime.now().strftime('%Y-%m-%d')
 		title = f"{current_date} - {request.user.username}"
-		image_url = cart_recipes[0].recipe.image_url if cart_recipes and cart_recipes[0].recipe.image_url else ''
+		image_url = cart_recipes[0].recipe.image_url or '' if cart_recipes else ''
 		instructions = [f"Prepare {cr.recipe.name}" for cr in cart_recipes]
 	
 	# Format ingredients for Instacart API
 	ingredients = []
-	for ingredient in combined.values():
+	for ingredient in to_buy:
 		ingredients.append({
 			'name': ingredient['name'],
 			'display_text': ingredient['name'].title(),
@@ -773,7 +748,7 @@ def create_instacart_list(request):
 
 	# Record history only once Instacart has accepted the list
 	OrderHistory.objects.create(
-		user=request.user,
+		user=data_user(request.user),
 		instacart_url=recipe_url,
 		items_data=payload,
 		recipe_names=recipe_names,
@@ -816,7 +791,7 @@ def add_meal_plans_to_cart(request):
 	dates = [_parse_date(d) for d in raw_dates]
 	if None in dates:
 		return _invalid_dates("Every date must be in YYYY-MM-DD format.")
-	return _add_meal_plans(request.user, dates)
+	return _add_meal_plans(data_user(request.user), dates)
 
 
 @extend_schema(
@@ -848,7 +823,7 @@ def add_week_to_cart(request):
 		return _invalid_dates(f"end_date must be on or after start_date, within {MAX_DAYS} days.")
 
 	dates = [start_date + timedelta(days=i) for i in range(days)]
-	return _add_meal_plans(request.user, dates)
+	return _add_meal_plans(data_user(request.user), dates)
 
 
 @extend_schema(
@@ -861,7 +836,7 @@ def add_week_to_cart(request):
 @authentication_classes([BearerTokenAuthentication])
 def order_history(request):
 	"""Get user's order history"""
-	orders = OrderHistory.objects.filter(user=request.user)
+	orders = OrderHistory.objects.filter(user=data_user(request.user))
 	serializer = OrderHistorySerializer(orders, many=True)
 	return Response(serializer.data)
 
@@ -878,16 +853,16 @@ def order_history(request):
 def reorder(request, order_id):
 	"""Re-add a previous order to cart"""
 	try:
-		order = OrderHistory.objects.get(id=order_id, user=request.user)
+		order = OrderHistory.objects.get(id=order_id, user=data_user(request.user))
 	except OrderHistory.DoesNotExist:
 		return Response({'error': 'Order not found'}, status=404)
 
-	cart, _ = Cart.objects.get_or_create(user=request.user)
+	cart, _ = Cart.objects.get_or_create(user=data_user(request.user))
 	added_recipes = []
 
 	for recipe_name in order.recipe_names:
 		# Orders only store names; if several recipes share one, use the newest.
-		recipe = Recipe.objects.filter(name=recipe_name, user=request.user).order_by('-date_added', '-id').first()
+		recipe = Recipe.objects.filter(name=recipe_name, user=data_user(request.user)).order_by('-date_added', '-id').first()
 		if recipe is None:
 			continue
 		_, created = CartRecipe.objects.get_or_create(
@@ -915,7 +890,7 @@ def reorder(request, order_id):
 def set_order_price(request, order_id):
 	"""Set the price for an order"""
 	try:
-		order = OrderHistory.objects.select_for_update().get(id=order_id, user=request.user)
+		order = OrderHistory.objects.select_for_update().get(id=order_id, user=data_user(request.user))
 	except OrderHistory.DoesNotExist:
 		return Response({'error': 'Order not found'}, status=404)
 
@@ -928,7 +903,7 @@ def set_order_price(request, order_id):
 		return Response({'error': 'Invalid price format'}, status=400)
 	new_price = new_price.quantize(Decimal('0.01'))
 
-	_adjust_budget_spent(request.user, new_price - (order.total_price or 0))
+	_adjust_budget_spent(data_user(request.user), new_price - (order.total_price or 0))
 	order.total_price = new_price
 	order.save()
 	return Response({'message': 'Price updated successfully'})
@@ -946,11 +921,11 @@ def set_order_price(request, order_id):
 def delete_order(request, order_id):
 	"""Delete an order from history"""
 	try:
-		order = OrderHistory.objects.select_for_update().get(id=order_id, user=request.user)
+		order = OrderHistory.objects.select_for_update().get(id=order_id, user=data_user(request.user))
 	except OrderHistory.DoesNotExist:
 		return Response({'error': 'Order not found'}, status=404)
 
 	if order.total_price:
-		_adjust_budget_spent(request.user, -order.total_price)
+		_adjust_budget_spent(data_user(request.user), -order.total_price)
 	order.delete()
 	return Response(status=204)
