@@ -1,6 +1,7 @@
 import { Stack } from '@mui/material';
 import PageHeader from '../common/PageHeader';
 import ApiKeysSection from './profile/ApiKeysSection';
+import AssistantNotesSection from './profile/AssistantNotesSection';
 import HouseholdSection from './profile/HouseholdSection';
 import PhotoSection from './profile/PhotoSection';
 import PreferenceList from './profile/PreferenceList';
@@ -18,6 +19,7 @@ const UserProfile = () => (
     </Section>
     <HouseholdSection />
     <ApiKeysSection />
+    <AssistantNotesSection />
   </Stack>
 );
 

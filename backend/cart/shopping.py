@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from core.error_handlers import APIError, ErrorCodes, handle_not_found_error
 from users.household import data_user
 from .merge import merge, name_key
-from .models import Cart, PantryItem, WalmartProduct
+from .models import AssistantNotes, Cart, PantryItem, WalmartProduct
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,9 @@ WALMART_IMAGE = re.compile(r'https://[a-z0-9.-]+\.walmartimages\.com/\S{1,400}')
 def _product_details(data):
 	"""The picked product's name, price and picture, keeping only what is safe to show back."""
 	title, price, image = data.get('title'), data.get('price'), data.get('image')
+	count = data.get('count')
 	return {
+		'count': count if type(count) is int and 1 <= count <= 99 else 1,
 		'title': title[:200] if isinstance(title, str) else '',
 		'price': round(price, 2) if type(price) in (int, float) and 0 <= price < 100000 else None,
 		'image': image if isinstance(image, str) and WALMART_IMAGE.fullmatch(image) else '',
@@ -75,10 +77,14 @@ def shopping_list_view(request):
 	for row in items:
 		product = saved.get(name_key(row['name']))
 		row['walmart'] = product and {
-			'item_id': product.item_id, 'title': product.title, 'image': product.image,
+			'item_id': product.item_id, 'title': product.title, 'image': product.image, 'count': product.count,
 			'price': None if product.price is None else float(product.price),
 		}
-	return Response({'items': items, 'in_pantry': in_pantry})
+	# One entry per product, even when an ingredient is listed in two units.
+	counts = {row['walmart']['item_id']: row['walmart']['count'] for row in items if row['walmart']}
+	cart_url = counts and 'https://www.walmart.com/sc/cart/addToCart?items=' + ','.join(
+		f'{item_id}_{n}' if n > 1 else item_id for item_id, n in counts.items())
+	return Response({'items': items, 'in_pantry': in_pantry, 'walmart_cart_url': cart_url or None})
 
 
 @extend_schema(
@@ -174,3 +180,23 @@ def walmart_search(request):
 	# The store brand is usually the everyday buy, so list it first (the sort keeps Walmart's order otherwise).
 	products.sort(key=lambda p: 'great value' not in p['name'].lower())
 	return Response(products[:8])
+
+
+@extend_schema(methods=['GET'], responses={200: {'description': 'The household\'s assistant notes'}})
+@extend_schema(
+	methods=['PUT'],
+	request={'application/json': {'type': 'object', 'properties': {'text': {'type': 'string'}}, 'required': ['text']}},
+	responses={200: {'description': 'Notes replaced'}},
+)
+@extend_schema(tags=['Assistant'])
+@api_view(['GET', 'PUT'])
+@permission_classes([IsAuthenticated])
+def assistant_notes(request):
+	owner = data_user(request.user)
+	if request.method == 'PUT':
+		text = request.data.get('text') if hasattr(request.data, 'get') else None
+		if not isinstance(text, str) or len(text) > 20000:
+			return _invalid('text is required, at most 20000 characters.')
+		AssistantNotes.objects.update_or_create(user=owner, defaults={'text': text})
+	notes = AssistantNotes.objects.filter(user=owner).first()
+	return Response({'text': notes.text if notes else ''})

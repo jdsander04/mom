@@ -33,7 +33,7 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   const [ordering, setOrdering] = useState(false);
   const [saving, setSaving] = useState(false);
   const config = useServerConfig();
-  // How many of each Walmart product; one unless changed.
+  // Counts changed here, shown before the server confirms them.
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const latest = useRef(0);
   const searches = useRef(new Map<string, WalmartResult[]>());
@@ -48,6 +48,7 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
       const data = await shoppingApi.getList();
       if (request !== latest.current) return;
       setList(data);
+      setQuantities({});
       setError('');
     } catch (e) {
       if (request === latest.current) setError(getShortErrorMessage(e as APIError));
@@ -112,10 +113,11 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   const matched = items.filter(i => i.walmart);
   const unmatched = items.filter(i => !i.walmart);
   // One entry per product, even when an ingredient is listed in two units.
+  const countOf = (i: ShoppingItem) => quantities[i.name] ?? i.walmart?.count ?? 1;
   const walmartCounts = new Map<string, number>();
-  matched.forEach(i => walmartCounts.set(i.walmart!.item_id, quantities[i.name] ?? 1));
+  matched.forEach(i => walmartCounts.set(i.walmart!.item_id, countOf(i)));
   const walmartCart = `https://www.walmart.com/sc/cart/addToCart?items=${[...walmartCounts].map(([id, n]) => (n > 1 ? `${id}_${n}` : id)).join(',')}`;
-  const total = matched.reduce((sum, i) => sum + (i.walmart!.price ?? 0) * (quantities[i.name] ?? 1), 0);
+  const total = matched.reduce((sum, i) => sum + (i.walmart!.price ?? 0) * countOf(i), 0);
   const unpriced = matched.filter(i => i.walmart!.price == null).length;
 
   const pickingItem = picking && items.find(i => i.name === picking.name);
@@ -124,6 +126,16 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   const picked = () => {
     load();
     nextPick();
+  };
+
+  const setCount = async (item: ShoppingItem, count: number) => {
+    setQuantities(q => ({ ...q, [item.name]: count }));
+    const { item_id, title, price, image } = item.walmart!;
+    try {
+      await shoppingApi.setWalmartProduct(item.name, item_id, { title, price, image, count });
+    } catch (e) {
+      notify(getShortErrorMessage(e as APIError), 'error');
+    }
   };
 
   const forget = async (item: ShoppingItem) => {
@@ -215,8 +227,8 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
                   <ShoppingRow
                     key={item.item_ids.join('-')}
                     item={item}
-                    quantity={quantities[item.name] ?? 1}
-                    onQuantity={(n) => setQuantities(q => ({ ...q, [item.name]: n }))}
+                    quantity={countOf(item)}
+                    onQuantity={(n) => setCount(item, n)}
                     onChoose={() => setPicking({ name: item.name, queue: [] })}
                     onForget={() => forget(item)}
                     onRemove={() => removeIngredient(item)}

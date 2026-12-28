@@ -33,6 +33,7 @@ export interface WalmartProduct {
   title: string;
   price: number | null;
   image: string;
+  count: number;
 }
 
 export interface ShoppingList {

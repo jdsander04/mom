@@ -140,11 +140,14 @@ class Bugs(Base):
         self.assertEqual(save(link).json(), {'walmart_id': '10403017'})
         def shown():
             return self.client.get('/api/shopping-list/').json()['items'][0]['walmart']
-        self.assertEqual(shown(), {'item_id': '10403017', 'title': '', 'image': '', 'price': None})
+        self.assertEqual(shown(), {'item_id': '10403017', 'title': '', 'image': '', 'price': None, 'count': 1})
         picked = {'name': name, 'product': '10403017', 'title': 'Flour', 'price': 1.97,
                   'image': 'https://i5.walmartimages.com/f.jpg'}
         self.client.put('/api/shopping-list/walmart/', picked, format='json')
-        self.assertEqual(shown(), {'item_id': '10403017', 'title': 'Flour', 'price': 1.97, 'image': picked['image']})
+        self.assertEqual(shown(), {'item_id': '10403017', 'title': 'Flour', 'price': 1.97, 'image': picked['image'], 'count': 1})
+        self.client.put('/api/shopping-list/walmart/', {**picked, 'count': 3}, format='json')
+        self.assertEqual(self.client.get('/api/shopping-list/').json()['walmart_cart_url'],
+                         'https://www.walmart.com/sc/cart/addToCart?items=10403017_3')
         self.client.put('/api/shopping-list/walmart/', {**picked, 'price': 'x', 'image': 'https://evil.example/f.jpg'}, format='json')
         self.assertEqual((shown()['price'], shown()['image']), (None, ''))
         save('')
@@ -166,6 +169,13 @@ class Bugs(Base):
         self.assertNotIn('test-key', response.content.decode() + str(logs.output))
         with override_settings(SERPAPI_KEY=''):
             self.assertEqual(self.client.get(url).status_code, 503)
+
+    def test_assistant_notes_are_kept(self):
+        url = '/api/assistant-notes/'
+        self.assertEqual(self.client.get(url).json(), {'text': ''})
+        self.client.put(url, {'text': 'Likes 2% milk'}, format='json')
+        self.assertEqual(self.client.get(url).json(), {'text': 'Likes 2% milk'})
+        self.assertEqual(self.client.put(url, {'text': 'x' * 20001}, format='json').status_code, 400)
 
     def test_saving_shopping_records_an_order(self):
         self.assertEqual(self.client.post('/api/cart/order/').status_code, 400)

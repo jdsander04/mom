@@ -20,7 +20,7 @@ Exposed using cloudflared and containerized using podman
 
 ## AI Agents (MCP)
 
-`mcp-server/` lets an AI agent such as Claude use Mom for you: search, add and cook recipes, plan meals, manage the cart, shopping list and pantry, and save shopping to order history.
+`mcp-server/` lets an AI agent such as Claude use Mom for you: search, add and cook recipes, plan meals, manage the cart, shopping list and pantry, and save shopping to order history. It can also fill a Walmart cart: the agent finds products and package counts, saves them, and hands you the cart link (also under Cart, Review order). It keeps household preferences in notes you can edit on your profile.
 
 1. In Mom, open **Profile** and create an API key. It is shown once.
 2. Add the server to Claude Code, replacing `<key>`:

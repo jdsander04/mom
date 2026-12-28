@@ -19,6 +19,8 @@ ROUTES = {
     ('GET', '/api/recipes/'): (200, {'recipes': [{'id': 7, 'name': 'Soup'}]}),
     ('POST', '/api/calendar/0/2026-12-26/'): (201, {'date': '2026-12-26'}),
     ('DELETE', '/api/cart/recipes/'): (204, None),
+    ('GET', '/api/shopping-list/'): (200, {'items': [{'name': 'flour', 'walmart': None}], 'walmart_cart_url': 'u'}),
+    ('PUT', '/api/shopping-list/walmart/'): (200, {'walmart_id': '10403017'}),
     ('GET', '/api/pantry/'): (401, {'detail': 'Invalid token.'}),
 }
 seen = []  # (method, path, authorization, body)
@@ -36,7 +38,7 @@ class FakeApi(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    do_GET = do_POST = do_PATCH = do_DELETE = handle_request
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_request
 
     def log_message(self, *args):
         pass
@@ -89,6 +91,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
             'get_meal_plan', 'set_meal_plan', 'add_meal_plan_to_cart', 'add_recipe_to_cart',
             'remove_recipe_from_cart', 'get_shopping_list', 'check_off_items', 'list_pantry',
             'add_pantry_item', 'remove_pantry_item', 'save_order',
+            'search_walmart', 'set_walmart_products', 'get_notes', 'save_notes',
         })
 
     async def test_forwards_each_callers_header(self):
@@ -113,6 +116,15 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.is_error)
         self.assertIn('401', result.content[0].text)
         self.assertIn('Invalid token.', result.content[0].text)
+
+    async def test_saves_only_products_for_listed_items(self):
+        result = await self.call('set_walmart_products', {'products': [
+            {'ingredient': 'Flour', 'product': '10403017', 'count': 2},
+            {'ingredient': 'saffron', 'product': '10403017'}]})
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual([f['ingredient'] for f in result.structured_content['failed']], ['saffron'])
+        saved = [request[3] for request in seen if request[0] == 'PUT']
+        self.assertEqual([(body['name'], body['count']) for body in saved], [('Flour', 2)])
 
     def test_rejects_missing_credential(self):
         for headers in ({}, {'Authorization': 'Basic abc'}, {'Authorization': 'Bearer'}):

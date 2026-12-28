@@ -100,7 +100,7 @@ class HouseholdTests(Base):
         self.assertEqual(get('/api/recipes/')['recipes'], [])
         self.assertEqual(get('/api/recipes/search/?q=pancakes')['results'], [])
         self.assertEqual(get('/api/cart/')['recipes'], [])
-        self.assertEqual(get('/api/shopping-list/'), {'items': [], 'in_pantry': []})
+        self.assertEqual(get('/api/shopping-list/'), {'items': [], 'in_pantry': [], 'walmart_cart_url': None})
         self.assertEqual(get('/api/pantry/'), [])
         self.assertEqual(get('/api/cart/order-history/'), [])
         self.assertEqual(get(self._meal_url('2026-01-05').rsplit('/', 2)[0] + '/')['meal_plans'], [])

@@ -200,6 +200,10 @@ class ApiService {
     return { data: await request<T>(url, 'POST', data || undefined) };
   }
 
+  async put<T = unknown>(url: string, data: unknown): Promise<{ data: T }> {
+    return { data: await request<T>(url, 'PUT', data) };
+  }
+
   getOrderHistory(): Promise<Record<string, unknown>[]> {
     return request('/cart/order-history/');
   }

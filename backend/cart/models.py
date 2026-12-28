@@ -46,6 +46,14 @@ class WalmartProduct(models.Model):
 	title = models.CharField(max_length=200, blank=True, default='')
 	price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
 	image = models.URLField(max_length=500, blank=True, default='')
+	count = models.PositiveSmallIntegerField(default=1)  # packages to buy
 
 	class Meta:
 		constraints = [models.UniqueConstraint(fields=['user', 'ingredient'], name='one_walmart_product_per_ingredient')]
+
+
+class AssistantNotes(models.Model):
+	"""Free text an AI agent keeps for a household between visits, such as preferred brands."""
+	user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+	text = models.TextField(blank=True, default='')
+	updated_at = models.DateTimeField(auto_now=True)
