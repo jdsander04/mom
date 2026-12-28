@@ -43,6 +43,9 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
   const servings = inCart ? clampServings(inCart.serving_size || 1) : localServings;
   const calories = getCalories(recipe);
   const panelId = `recipe-${recipe.id}-panel`;
+  // In the grid a closed recipe is a photo card; opened, it takes the whole row.
+  const grid = variant === 'expanded';
+  const tile = grid && !open;
   // The thumbnail and the large photo share a transition name, so one grows into the other.
   const morphs = variant === 'expanded' && !!recipe.image_url && 'startViewTransition' in document
     && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -127,26 +130,31 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
   ].filter(Boolean).join(' · ');
 
   return (
-    <Card ref={cardRef}>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, pr: 1 }}>
+    <Card ref={cardRef} sx={{ gridColumn: grid && open ? '1 / -1' : undefined, display: 'flex', flexDirection: 'column' }}>
+      <Box sx={tile
+        ? { display: 'flex', flexDirection: 'column', flex: 1 }
+        : { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, pr: 1 }}>
         <ButtonBase
           onClick={toggleOpen}
           aria-expanded={open}
           aria-controls={panelId}
-          sx={{ flex: '1 1 260px', minWidth: 0, justifyContent: 'flex-start', gap: 1.5, p: 1.5, textAlign: 'left', font: 'inherit' }}
+          sx={tile
+            ? { flex: 1, flexDirection: 'column', alignItems: 'stretch', justifyContent: 'flex-start', textAlign: 'left', font: 'inherit' }
+            : { flex: '1 1 260px', minWidth: 0, justifyContent: 'flex-start', gap: 1.5, p: 1.5, textAlign: 'left', font: 'inherit' }}
         >
-          <ExpandMore sx={{ color: 'text.secondary', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />
-          {variant === 'expanded' && !(open && recipe.image_url) && (
+          {!tile && <ExpandMore sx={{ color: 'text.secondary', transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .2s' }} />}
+          {tile && (
             recipe.image_url ? (
-              <Box component="img" src={recipe.image_url} alt="" sx={{ width: 72, height: 72, borderRadius: 1, objectFit: 'cover', flexShrink: 0, viewTransitionName: imageName, viewTransitionClass: 'recipe-image' }} />
+              <Box component="img" src={recipe.image_url} alt="" loading="lazy" sx={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', display: 'block', viewTransitionName: imageName, viewTransitionClass: 'recipe-image' }} />
             ) : (
-              <Box sx={{ width: 72, height: 72, borderRadius: 1, bgcolor: 'action.hover', color: 'text.disabled', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Restaurant />
+              <Box sx={{ width: '100%', aspectRatio: '4 / 3', bgcolor: '#f1f8f1', color: 'primary.light', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Restaurant sx={{ fontSize: 48 }} />
               </Box>
             )
           )}
+          {grid && open && !recipe.image_url && <Restaurant sx={{ color: 'text.disabled' }} />}
           {/* Named so it slides over rather than cross-fading when the thumbnail leaves */}
-          <Box sx={{ minWidth: 0, viewTransitionName: morphs ? `recipe-title-${recipe.id}` : undefined }}>
+          <Box sx={{ minWidth: 0, p: tile ? 1.5 : 0, viewTransitionName: morphs ? `recipe-title-${recipe.id}` : undefined }}>
             <Typography variant="h3" component="span" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{recipe.name}</Typography>
             {meta && <Typography variant="body2" color="text.secondary">{meta}</Typography>}
             {(!!recipe.tags?.length || !!recipe.warnings?.length) && (
@@ -160,7 +168,9 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
           </Box>
         </ButtonBase>
 
-        <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', pb: { xs: 1, sm: 0 } }}>
+        <Box sx={tile
+          ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, pb: 1 }
+          : { display: 'flex', alignItems: 'center', ml: 'auto', pb: { xs: 1, sm: 0 } }}>
           <Box sx={{ display: 'flex', alignItems: 'center', border: 1, borderColor: 'divider', borderRadius: 1, mr: 0.5 }}>
             <IconButton size="small" aria-label="Fewer batches" disabled={busy || servings <= 1} onClick={() => changeServings(-1)}>−</IconButton>
             <Typography variant="body2" sx={{ minWidth: 24, textAlign: 'center' }} aria-label="Batches for cart">{servings}×</Typography>

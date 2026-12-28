@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Button, Typography } from '@mui/material';
 import { Add } from '@mui/icons-material';
 import VerticalContainer from '../common/VerticalContainer/VerticalContainer';
+import RecipeGrid from '../common/VerticalContainer/RecipeGrid';
 import AddRecipeDialog from '../common/RecipeAccordion/AddRecipeDialog';
 import RecipeAccordion from '../common/RecipeAccordion/RecipeAccordion';
 import RecipeFilters from '../common/RecipeAccordion/RecipeFilters';
@@ -76,6 +77,8 @@ const RecipeLibrary = () => {
     <Button variant="contained" startIcon={<Add />} onClick={() => setAddOpen(true)}>Add recipe</Button>
   );
 
+  const Container = view === 'expanded' ? RecipeGrid : VerticalContainer;
+
   const renderRecipes = () => {
     // Only on first load: a refetch must not collapse open recipes
     if (loading && recipes.length === 0) return <LoadingState label="Loading recipes…" />;
@@ -94,7 +97,7 @@ const RecipeLibrary = () => {
             action={<Button onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>Clear filters</Button>}
           />
         ) : (
-          <VerticalContainer>
+          <Container>
             {visible.map((recipe) => (
               <RecipeAccordion
                 key={recipe.id}
@@ -106,7 +109,7 @@ const RecipeLibrary = () => {
                 onEdit={editRecipe}
               />
             ))}
-          </VerticalContainer>
+          </Container>
         )}
       </>
     );
