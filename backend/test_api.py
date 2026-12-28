@@ -138,9 +138,17 @@ class Bugs(Base):
         self.assertEqual(save('https://evil.example/ip/10403017').status_code, 400)
         link = 'https://www.walmart.com/ip/Great-Value-Flour-5LB/10403017?athbdg=L1600'
         self.assertEqual(save(link).json(), {'walmart_id': '10403017'})
-        self.assertEqual(self.client.get('/api/shopping-list/').json()['items'][0]['walmart_id'], '10403017')
+        def shown():
+            return self.client.get('/api/shopping-list/').json()['items'][0]['walmart']
+        self.assertEqual(shown(), {'item_id': '10403017', 'title': '', 'image': '', 'price': None})
+        picked = {'name': name, 'product': '10403017', 'title': 'Flour', 'price': 1.97,
+                  'image': 'https://i5.walmartimages.com/f.jpg'}
+        self.client.put('/api/shopping-list/walmart/', picked, format='json')
+        self.assertEqual(shown(), {'item_id': '10403017', 'title': 'Flour', 'price': 1.97, 'image': picked['image']})
+        self.client.put('/api/shopping-list/walmart/', {**picked, 'price': 'x', 'image': 'https://evil.example/f.jpg'}, format='json')
+        self.assertEqual((shown()['price'], shown()['image']), (None, ''))
         save('')
-        self.assertIsNone(self.client.get('/api/shopping-list/').json()['items'][0]['walmart_id'])
+        self.assertIsNone(shown())
 
     @override_settings(SERPAPI_KEY='test-key', WALMART_STORE_ID='')
     def test_walmart_search(self):

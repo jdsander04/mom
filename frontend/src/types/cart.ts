@@ -24,7 +24,15 @@ export interface ShoppingItem {
   aisle: string;
   checked: boolean;
   item_ids: number[];
-  walmart_id?: string | null;
+  walmart?: WalmartProduct | null;
+}
+
+export interface WalmartProduct {
+  item_id: string;
+  /** Blank for a product saved from a pasted link. */
+  title: string;
+  price: number | null;
+  image: string;
 }
 
 export interface ShoppingList {

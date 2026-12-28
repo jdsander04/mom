@@ -17,6 +17,18 @@ from .models import Cart, PantryItem, WalmartProduct
 
 logger = logging.getLogger(__name__)
 
+WALMART_IMAGE = re.compile(r'https://[a-z0-9.-]+\.walmartimages\.com/\S{1,400}')
+
+
+def _product_details(data):
+	"""The picked product's name, price and picture, keeping only what is safe to show back."""
+	title, price, image = data.get('title'), data.get('price'), data.get('image')
+	return {
+		'title': title[:200] if isinstance(title, str) else '',
+		'price': round(price, 2) if type(price) in (int, float) and 0 <= price < 100000 else None,
+		'image': image if isinstance(image, str) and WALMART_IMAGE.fullmatch(image) else '',
+	}
+
 # A bare item id, or a walmart.com product page address, which ends in it
 WALMART_PRODUCT = re.compile(r'(?:(?:https?://)?(?:www\.|business\.)?walmart\.com/ip/(?:[^/?#\s]+/)?)?(\d{5,20})/?(?:[?#]\S*)?')
 
@@ -59,9 +71,13 @@ def shopping_list_view(request):
 			return handle_not_found_error('Cart item').to_response()
 		items.update(checked=checked)
 	items, in_pantry = shopping_list(owner)
-	walmart = dict(WalmartProduct.objects.filter(user=owner).values_list('ingredient', 'item_id'))
+	saved = {p.ingredient: p for p in WalmartProduct.objects.filter(user=owner)}
 	for row in items:
-		row['walmart_id'] = walmart.get(name_key(row['name']))
+		product = saved.get(name_key(row['name']))
+		row['walmart'] = product and {
+			'item_id': product.item_id, 'title': product.title, 'image': product.image,
+			'price': None if product.price is None else float(product.price),
+		}
 	return Response({'items': items, 'in_pantry': in_pantry})
 
 
@@ -88,7 +104,7 @@ def walmart_product(request):
 	match = WALMART_PRODUCT.fullmatch(product.strip())
 	if not match:
 		return _invalid('Paste the address of a walmart.com product page.')
-	WalmartProduct.objects.update_or_create(user=owner, ingredient=key, defaults={'item_id': match[1]})
+	WalmartProduct.objects.update_or_create(user=owner, ingredient=key, defaults={'item_id': match[1], **_product_details(data)})
 	return Response({'walmart_id': match[1]})
 
 
@@ -155,4 +171,6 @@ def walmart_search(request):
 		'price': (r.get('primary_offer') or {}).get('offer_price'),
 		'image': r.get('thumbnail') or '',
 	} for r in results if str(r.get('us_item_id', '')).isdigit()]
-	return Response(products[:5])
+	# The store brand is usually the everyday buy, so list it first (the sort keeps Walmart's order otherwise).
+	products.sort(key=lambda p: 'great value' not in p['name'].lower())
+	return Response(products[:8])

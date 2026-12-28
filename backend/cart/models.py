@@ -42,6 +42,10 @@ class WalmartProduct(models.Model):
 	user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
 	ingredient = models.CharField(max_length=255)  # merge.name_key, so "onions" finds "onion"
 	item_id = models.CharField(max_length=20)
+	# As shown when picked; blank for a pasted link
+	title = models.CharField(max_length=200, blank=True, default='')
+	price = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+	image = models.URLField(max_length=500, blank=True, default='')
 
 	class Meta:
 		constraints = [models.UniqueConstraint(fields=['user', 'ingredient'], name='one_walmart_product_per_ingredient')]

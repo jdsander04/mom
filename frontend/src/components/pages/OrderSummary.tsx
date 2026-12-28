@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, List, ListItem,
-  ListItemText, ListSubheader, useMediaQuery, useTheme,
+  Box, Button, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, List,
+  ListSubheader, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
-import { Delete } from '@mui/icons-material';
+import { ArrowBack, Close, ExpandMore } from '@mui/icons-material';
 import { useCartContext } from '../../contexts/CartContext';
 import { apiService } from '../../services/api';
-import { formatAmount, shoppingApi } from '../../services/shoppingApi';
+import { formatAmount, shoppingApi, type WalmartResult } from '../../services/shoppingApi';
 import { getShortErrorMessage, type APIError } from '../../utils/errorHandler';
 import type { ShoppingItem, ShoppingList } from '../../types/cart';
 import EmptyState from '../common/EmptyState';
@@ -14,7 +14,9 @@ import LoadingState from '../common/LoadingState';
 import ErrorState from '../common/ErrorState';
 import { useNotify } from '../common/notify';
 import UndoPopup from '../UndoPopup';
-import WalmartChoice from './WalmartChoice';
+import ShoppingRow from './ShoppingRow';
+import ProductPicker from './ProductPicker';
+import { capitalize, money } from '../../utils/format';
 import { useServerConfig } from '../../services/serverConfig';
 
 interface OrderSummaryProps {
@@ -34,6 +36,10 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
   // How many of each Walmart product; one unless changed.
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const latest = useRef(0);
+  const searches = useRef(new Map<string, WalmartResult[]>());
+  const [showRecipes, setShowRecipes] = useState(false);
+  // The item being picked; `queue` holds what follows it when going through several.
+  const [picking, setPicking] = useState<{ name: string; queue: string[] } | null>(null);
 
   // The server merges duplicates and leaves out the pantry.
   const load = useCallback(async () => {
@@ -102,89 +108,181 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
     }
   };
 
-  const matched = list?.items.filter(i => i.walmart_id) ?? [];
+  const items = list?.items ?? [];
+  const matched = items.filter(i => i.walmart);
+  const unmatched = items.filter(i => !i.walmart);
   // One entry per product, even when an ingredient is listed in two units.
   const walmartCounts = new Map<string, number>();
-  matched.forEach(i => walmartCounts.set(i.walmart_id!, quantities[i.name] ?? 1));
+  matched.forEach(i => walmartCounts.set(i.walmart!.item_id, quantities[i.name] ?? 1));
   const walmartCart = `https://www.walmart.com/sc/cart/addToCart?items=${[...walmartCounts].map(([id, n]) => (n > 1 ? `${id}_${n}` : id)).join(',')}`;
+  const total = matched.reduce((sum, i) => sum + (i.walmart!.price ?? 0) * (quantities[i.name] ?? 1), 0);
+  const unpriced = matched.filter(i => i.walmart!.price == null).length;
+
+  const pickingItem = picking && items.find(i => i.name === picking.name);
+  const chooseAll = () => setPicking({ name: unmatched[0].name, queue: unmatched.slice(1).map(i => i.name) });
+  const nextPick = () => setPicking(p => (p?.queue.length ? { name: p.queue[0], queue: p.queue.slice(1) } : null));
+  const picked = () => {
+    load();
+    nextPick();
+  };
+
+  const forget = async (item: ShoppingItem) => {
+    try {
+      await shoppingApi.setWalmartProduct(item.name, '');
+    } catch (e) {
+      notify(getShortErrorMessage(e as APIError), 'error');
+    }
+    load();
+  };
+
+  const close = () => {
+    setPicking(null);
+    onClose();
+  };
+
+  const aisles = [...new Set(items.map(i => i.aisle))];
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth fullScreen={fullScreen}>
-      <DialogTitle>
-        Order summary
+    <Dialog open={open} onClose={close} maxWidth="sm" fullWidth fullScreen={fullScreen} slotProps={{ paper: { sx: { height: { sm: '85vh' } } } }}>
+      <DialogTitle component="div" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2 }}>
+        {pickingItem && (
+          <IconButton aria-label="Back to the list" onClick={() => setPicking(null)}>
+            <ArrowBack />
+          </IconButton>
+        )}
+        <Box sx={{ flex: 1, minWidth: 0, pl: pickingItem ? 0 : 1 }}>
+          <Typography variant="h2" component="h2">
+            {pickingItem ? capitalize(pickingItem.name) : 'Your order'}
+          </Typography>
+          {list && (
+            <Typography variant="body2" color="text.secondary">
+              {pickingItem
+                ? `${formatAmount(pickingItem.quantity, pickingItem.unit) || 'Some'} needed${picking!.queue.length ? ` · ${picking!.queue.length} more after this` : ''}`
+                : `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+            </Typography>
+          )}
+        </Box>
+        {pickingItem && picking!.queue.length > 0 && <Button onClick={nextPick}>Skip</Button>}
+        <IconButton aria-label="Close" onClick={close}>
+          <Close />
+        </IconButton>
       </DialogTitle>
 
-      <DialogContent dividers>
+      <DialogContent dividers sx={{ px: { xs: 2, sm: 3 }, py: 0 }}>
         {error && <ErrorState message={error} onRetry={load} />}
         {!list ? (
           !error && <LoadingState />
+        ) : pickingItem ? (
+          <ProductPicker
+            key={pickingItem.name}
+            item={pickingItem}
+            canSearch={config?.walmart_search ?? false}
+            cache={searches}
+            onSaved={picked}
+          />
         ) : (
           <>
-            <List dense disablePadding subheader={<ListSubheader disableGutters>Recipes ({cart.recipes.length})</ListSubheader>}>
-              {cart.recipes.map(recipe => (
-                <ListItem key={recipe.recipe_id} disableGutters>
-                  <ListItemText primary={recipe.name} secondary={`${recipe.serving_size}×`} />
-                </ListItem>
-              ))}
-            </List>
-
-            {list.items.length === 0 ? (
+            {items.length === 0 ? (
               <Box sx={{ mt: 2 }}><EmptyState title="Nothing to order" /></Box>
             ) : (
-              <List dense disablePadding subheader={<ListSubheader disableGutters>Items to order ({list.items.length})</ListSubheader>}>
-                {list.items.map(item => (
-                  <ListItem
-                    key={item.item_ids.join('-')}
-                    disableGutters
-                    divider
-                    secondaryAction={
-                      <IconButton edge="end" aria-label={`Remove ${item.name}`} onClick={() => removeIngredient(item)}>
-                        <Delete fontSize="small" />
-                      </IconButton>
-                    }
-                  >
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <ListItemText primary={item.name} secondary={formatAmount(item.quantity, item.unit)} />
-                      <WalmartChoice
-                        item={item}
-                        quantity={quantities[item.name] ?? 1}
-                        onQuantity={(n) => setQuantities(q => ({ ...q, [item.name]: n }))}
-                        onSaved={load}
-                        canSearch={config?.walmart_search ?? false}
-                      />
-                    </Box>
-                  </ListItem>
-                ))}
-              </List>
+              <Box sx={{ mt: 2, p: 2, borderRadius: 3, bgcolor: '#f1f8f1' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+                  <Typography variant="subtitle2">
+                    {unmatched.length
+                      ? `${matched.length} of ${items.length} matched to a Walmart product`
+                      : 'Everything is ready for your Walmart cart'}
+                  </Typography>
+                  {matched.length > 0 && unmatched.length > 0 && (
+                    <Button size="small" onClick={chooseAll} sx={{ flexShrink: 0 }}>Choose the rest</Button>
+                  )}
+                </Box>
+                <LinearProgress
+                  variant="determinate"
+                  value={(matched.length / items.length) * 100}
+                  aria-label="Items matched to a Walmart product"
+                  sx={{ mt: 1.25, height: 8, borderRadius: 4, bgcolor: '#dcebdc' }}
+                />
+              </Box>
             )}
 
-            {list.in_pantry.length > 0 && (
-              <ListItemText
-                sx={{ mt: 2 }}
-                secondary={`Not ordered, already in your pantry: ${list.in_pantry.map(i => i.name).join(', ')}`}
-              />
-            )}
+            {aisles.map(aisle => (
+              <List
+                key={aisle}
+                disablePadding
+                subheader={<ListSubheader disableGutters sx={{ typography: 'subtitle2', color: 'primary.dark', pt: 2, pb: 0.5 }}>{capitalize(aisle)}</ListSubheader>}
+              >
+                {items.filter(i => i.aisle === aisle).map(item => (
+                  <ShoppingRow
+                    key={item.item_ids.join('-')}
+                    item={item}
+                    quantity={quantities[item.name] ?? 1}
+                    onQuantity={(n) => setQuantities(q => ({ ...q, [item.name]: n }))}
+                    onChoose={() => setPicking({ name: item.name, queue: [] })}
+                    onForget={() => forget(item)}
+                    onRemove={() => removeIngredient(item)}
+                  />
+                ))}
+              </List>
+            ))}
+
+            <Box sx={{ py: 2 }}>
+              <Button
+                color="inherit"
+                onClick={() => setShowRecipes(v => !v)}
+                aria-expanded={showRecipes}
+                endIcon={<ExpandMore sx={{ transform: showRecipes ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />}
+                sx={{ px: 0 }}
+              >
+                From {cart.recipes.length} {cart.recipes.length === 1 ? 'recipe' : 'recipes'}
+              </Button>
+              <Collapse in={showRecipes}>
+                {cart.recipes.map(recipe => (
+                  <Box key={recipe.recipe_id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, py: 0.5, typography: 'body2' }}>
+                    <span>{recipe.name}</span>
+                    <Box component="span" sx={{ color: 'text.secondary', flexShrink: 0 }}>{recipe.serving_size}×</Box>
+                  </Box>
+                ))}
+              </Collapse>
+              {list.in_pantry.length > 0 && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                  Left off, already in your pantry: {list.in_pantry.map(i => i.name).join(', ')}
+                </Typography>
+              )}
+            </Box>
           </>
         )}
       </DialogContent>
 
-      <DialogActions sx={{ flexWrap: 'wrap', rowGap: 1 }}>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={copyList} disabled={!list?.items.length}>Copy list</Button>
-        {config?.instacart && (
-          <Button variant="outlined" onClick={order} loading={ordering} disabled={!list?.items.length}>
-            Order with Instacart
-          </Button>
-        )}
-        {matched.length > 0 && (
-          <Button variant="contained" href={walmartCart} target="_blank" rel="noopener noreferrer">
-            Add {walmartCounts.size} to Walmart cart
-          </Button>
-        )}
-        <Button variant={matched.length ? 'outlined' : 'contained'} onClick={saveOrder} loading={saving} disabled={!list?.items.length}>
-          Save as shopped
-        </Button>
-      </DialogActions>
+      {!pickingItem && (
+        <DialogActions sx={{ flexDirection: 'column', alignItems: 'stretch', gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>
+          {total > 0 && (
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <Typography variant="body2" color="text.secondary">
+                Estimated total{unpriced ? `, not counting ${unpriced} without a price` : ''}
+              </Typography>
+              <Typography variant="h3" component="span">{money(total)}</Typography>
+            </Box>
+          )}
+          {matched.length > 0 ? (
+            <Button size="large" variant="contained" href={walmartCart} target="_blank" rel="noopener noreferrer">
+              Add {walmartCounts.size} to Walmart cart
+            </Button>
+          ) : (
+            <Button size="large" variant="contained" onClick={chooseAll} disabled={!unmatched.length}>
+              Choose Walmart products
+            </Button>
+          )}
+          {config?.instacart && (
+            <Button variant="outlined" onClick={order} loading={ordering} disabled={!items.length}>
+              Order with Instacart
+            </Button>
+          )}
+          <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+            <Button onClick={copyList} disabled={!items.length}>Copy list</Button>
+            <Button onClick={saveOrder} loading={saving} disabled={!items.length}>Save as shopped</Button>
+          </Box>
+        </DialogActions>
+      )}
 
       {undoAction && (
         <UndoPopup type={undoAction.type} data={undoAction.data} onUndo={undoRemoval} onDismiss={clearUndo} />

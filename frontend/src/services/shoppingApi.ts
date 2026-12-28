@@ -8,8 +8,8 @@ export const shoppingApi = {
   getList: () => send<ShoppingList>('/shopping-list/'),
   setChecked: (itemIds: number[], checked: boolean) =>
     send('/shopping-list/', 'PATCH', { item_ids: itemIds, checked }),
-  setWalmartProduct: (name: string, product: string) =>
-    send('/shopping-list/walmart/', 'PUT', { name, product }),
+  setWalmartProduct: (name: string, product: string, details?: { title: string; price: number | null; image: string }) =>
+    send('/shopping-list/walmart/', 'PUT', { name, product, ...details }),
   searchWalmart: (name: string) =>
     send<WalmartResult[]>(`/shopping-list/walmart/search/?name=${encodeURIComponent(name)}`),
   getPantry: () => send<PantryItem[]>('/pantry/'),
