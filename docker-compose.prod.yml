@@ -57,6 +57,7 @@ services:
     build: ./mcp-server
     container_name: mcp-server-prod
     environment:
+      MCP_PUBLIC_URL: https://mom.joelsander.dev
       MOM_API_URL: http://backend:8000
       # Host headers accepted on /mcp; add yours if you reach the app by another name
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-mom.joelsander.dev,localhost,localhost:*,127.0.0.1,127.0.0.1:*}

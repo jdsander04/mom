@@ -21,6 +21,10 @@ export default defineConfig({
         // MCP server: 'mcp-server' in Docker, localhost outside it
         target: process.env.VITE_MCP_TARGET || 'http://localhost:8100'
       },
+      '^/(oauth/(register|token)$|\\.well-known/oauth-)': {
+        target: process.env.VITE_API_TARGET || 'http://localhost:8000',
+        changeOrigin: true
+      },
       '/media': {
         // Proxy media requests to backend, which then proxies to MinIO
         target: process.env.VITE_API_TARGET || 'http://localhost:8000',

@@ -72,7 +72,6 @@ const Login = () => {
       } else {
         if (mode === 'login') await login(form.username, form.password);
         else await signup(form.username, form.password, form.email);
-        navigate('/');
       }
     } catch (err) {
       setError(errorMessage(err));

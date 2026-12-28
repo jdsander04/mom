@@ -19,7 +19,7 @@ from rest_framework.throttling import SimpleRateThrottle
 
 from core.authentication import NotApiKey
 from core.error_handlers import APIError, ErrorCodes, handle_not_found_error
-from .models import ApiKey, User
+from .models import ApiKey, OAuthGrant, User
 
 logger = logging.getLogger(__name__)
 
@@ -136,4 +136,5 @@ def password_reset_confirm(request):
 	user.save(update_fields=['password'])
 	Token.objects.filter(user=user).delete()
 	ApiKey.objects.filter(user=user).delete()
+	OAuthGrant.objects.filter(user=user).delete()
 	return Response({'message': 'Password changed. Please log in again.'})

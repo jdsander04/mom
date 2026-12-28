@@ -29,6 +29,11 @@ seen = []  # (method, path, authorization, body)
 class FakeApi(BaseHTTPRequestHandler):
     def handle_request(self):
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.path == '/api/oauth/whoami/':
+            expired = 'expired' in self.headers.get('Authorization', '')
+            self.send_response(401 if expired else 200)
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
         seen.append((self.command, self.path, self.headers.get('Authorization'), json.loads(body or 'null')))
         status, data = ROUTES.get((self.command, self.path), (404, {'error': 'RESOURCE_NOT_FOUND'}))
         payload = b'' if data is None else json.dumps(data).encode()
@@ -125,6 +130,13 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f['ingredient'] for f in result.structured_content['failed']], ['saffron'])
         saved = [request[3] for request in seen if request[0] == 'PUT']
         self.assertEqual([(body['name'], body['count']) for body in saved], [('Flour', 2)])
+
+    def test_rejected_credential_gets_a_sign_in_challenge(self):
+        for headers, sent_back in (({}, False), ({'Authorization': 'Bearer moat_expired'}, True)):
+            response = httpx2.post(self.url, json={}, headers=headers)
+            self.assertEqual(response.status_code, 401)
+            self.assertIn('/.well-known/oauth-protected-resource/mcp', response.headers['www-authenticate'])
+            self.assertEqual('invalid_token' in response.headers['www-authenticate'], sent_back)
 
     def test_rejects_missing_credential(self):
         for headers in ({}, {'Authorization': 'Basic abc'}, {'Authorization': 'Bearer'}):

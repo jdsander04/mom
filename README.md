@@ -36,6 +36,8 @@ Settings (environment variables of the `mcp-server` service):
 - `MOM_API_URL`: where the REST API is (default `http://backend:8000`).
 - `MCP_ALLOWED_HOSTS`: comma-separated `Host` values to accept, `name:*` for any port. Other hosts get `421`; requests from web pages (with an `Origin` header) get `403`.
 
+Apps that cannot send a key, such as ChatGPT, use OAuth instead: add `https://mom.joelsander.dev/mcp` as a custom MCP server, choose OAuth, log in to Mom and tap Allow. Disconnect them on your profile. `MCP_PUBLIC_URL` on the `mcp-server` service is the app's public address.
+
 Its tests need no running stack: `cd mcp-server && pip install -r requirements.txt && python -m unittest`.
 
 ## Technology Stack

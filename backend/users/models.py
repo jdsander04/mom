@@ -73,3 +73,26 @@ class ChatGPTAccount(models.Model):
 	state = models.CharField(max_length=64, blank=True, default='')
 	nonce = models.CharField(max_length=64, blank=True, default='')
 	verifier = models.TextField(blank=True, default='')
+
+
+class OAuthClient(models.Model):
+	"""An app that registered to ask for access, such as ChatGPT."""
+	client_id = models.CharField(max_length=64, unique=True)
+	name = models.CharField(max_length=100)
+	redirect_uris = models.JSONField()
+	created_at = models.DateTimeField(auto_now_add=True)
+
+
+class OAuthGrant(models.Model):
+	"""One app a user allowed. Codes and tokens are stored hashed (ApiKey.hash)."""
+	user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+	client = models.ForeignKey(OAuthClient, on_delete=models.CASCADE)
+	redirect_uri = models.CharField(max_length=500)
+	code_challenge = models.CharField(max_length=128)
+	code_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
+	code_expires_at = models.DateTimeField(null=True, blank=True)
+	access_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
+	access_expires_at = models.DateTimeField(null=True, blank=True)
+	refresh_hash = models.CharField(max_length=64, blank=True, default='', db_index=True)
+	refresh_expires_at = models.DateTimeField(null=True, blank=True)
+	created_at = models.DateTimeField(auto_now_add=True)

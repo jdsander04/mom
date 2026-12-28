@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { CssBaseline, ThemeProvider } from '@mui/material'
 import { theme } from './theme'
 import NotifyProvider from './components/common/NotifyProvider'
@@ -17,6 +17,20 @@ import OrderHistory from './components/pages/OrderHistory'
 import ShoppingList from './components/pages/ShoppingList'
 import Pantry from './components/pages/Pantry'
 import ResetPassword from './components/auth/ResetPassword'
+import AuthorizeApp from './components/auth/AuthorizeApp'
+
+/** Keeps the request from a connecting app while the user logs in. */
+function LoginFirst() {
+  const { pathname, search } = useLocation();
+  sessionStorage.setItem('returnTo', pathname + search);
+  return <Navigate to="/login" replace />;
+}
+
+/** Where to go once logged in: back to a connecting app's request, or home. */
+function AfterLogin() {
+  const to = sessionStorage.getItem('returnTo');
+  return <Navigate to={to?.startsWith('/oauth/') ? to : '/'} replace />;
+}
 
 function AppContent() {
   const { isAuthenticated } = useAuth();
@@ -27,14 +41,19 @@ function AppContent() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<Login />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/oauth/authorize" element={<LoginFirst />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
   }
 
+  // Outside the layout: a single question, nothing to wander off to.
   return (
     <CartProvider>
-      <Layout>
+      <Routes>
+        <Route path="/oauth/authorize" element={<AuthorizeApp />} />
+        <Route path="/login" element={<AfterLogin />} />
+        <Route path="*" element={<Layout>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/recipes" element={<RecipeLibrary />} />
@@ -48,7 +67,8 @@ function AppContent() {
           <Route path="/order-history" element={<OrderHistory />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </Layout>
+      </Layout>} />
+      </Routes>
     </CartProvider>
   );
 }

@@ -3,14 +3,22 @@ from rest_framework.authentication import TokenAuthentication, get_authorization
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 
-from users.models import API_KEY_PREFIX, ApiKey
+from users.models import API_KEY_PREFIX, ApiKey, OAuthGrant
+
+OAUTH_ACCESS_PREFIX = 'moat_'
 
 
 class BearerTokenAuthentication(TokenAuthentication):
-    """A login token, or an API key (`mom_...`)."""
+    """A login token, an API key (`mom_...`), or a connected app's access token (`moat_...`)."""
     keyword = 'Bearer'
 
     def authenticate_credentials(self, key):
+        if key.startswith(OAUTH_ACCESS_PREFIX):
+            grant = OAuthGrant.objects.select_related('user').filter(
+                access_hash=ApiKey.hash(key), access_expires_at__gt=timezone.now()).first()
+            if grant is None or not grant.user.is_active:
+                raise AuthenticationFailed('Invalid or expired token.')
+            return grant.user, grant
         if not key.startswith(API_KEY_PREFIX):
             return super().authenticate_credentials(key)
         api_key = ApiKey.objects.select_related('user').filter(key_hash=ApiKey.hash(key)).first()
@@ -26,4 +34,5 @@ class NotApiKey(BasePermission):
 
     def has_permission(self, request, view):
         parts = get_authorization_header(request).split()
-        return not (len(parts) == 2 and parts[1].startswith(API_KEY_PREFIX.encode()))
+        agent = (API_KEY_PREFIX.encode(), OAUTH_ACCESS_PREFIX.encode())
+        return not (len(parts) == 2 and parts[1].startswith(agent))

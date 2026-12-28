@@ -25,6 +25,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.authentication import NotApiKey
 from core.error_handlers import APIError, ErrorCodes
 from .models import ChatGPTAccount
 
@@ -271,7 +272,7 @@ def _failed(message):
 @extend_schema(methods=['DELETE'], responses={200: {'description': 'Signed out'}})
 @extend_schema(tags=['ChatGPT'])
 @api_view(['GET', 'DELETE'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, NotApiKey])
 def account_view(request):
 	account = ChatGPTAccount.objects.filter(user=request.user).first()
 	if request.method == 'DELETE' and account:
@@ -282,7 +283,7 @@ def account_view(request):
 @extend_schema(request=None, responses={200: {'description': 'The address to sign in at'}})
 @extend_schema(tags=['ChatGPT'])
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, NotApiKey])
 def start_view(request):
 	account, _ = ChatGPTAccount.objects.get_or_create(user=request.user)
 	return Response({'url': start(account)})
@@ -294,7 +295,7 @@ def start_view(request):
 )
 @extend_schema(tags=['ChatGPT'])
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAuthenticated, NotApiKey])
 def finish_view(request):
 	url = request.data.get('url') if hasattr(request.data, 'get') else None
 	account = ChatGPTAccount.objects.filter(user=request.user).first()

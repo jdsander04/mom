@@ -17,6 +17,9 @@ from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 
 API_URL = os.getenv('MOM_API_URL', 'http://backend:8000').rstrip('/')
+# Where users reach the app; clients that sign in with OAuth are sent here.
+PUBLIC_URL = os.getenv('MCP_PUBLIC_URL', 'http://localhost:5173').rstrip('/')
+METADATA = f'{PUBLIC_URL}/.well-known/oauth-protected-resource/mcp'
 # Host headers accepted (DNS-rebinding protection); "name:*" means any port.
 ALLOWED_HOSTS = [
     host.strip()
@@ -244,8 +247,18 @@ async def save_notes(ctx: Context, text: Annotated[str, Field(max_length=20000)]
     return await api(ctx, 'PUT', 'assistant-notes/', json={'text': text})
 
 
+async def rejected(authorization: str) -> bool:
+    """True when the API says this credential is no good. If the API cannot say, the tools report it."""
+    try:
+        async with httpx2.AsyncClient(timeout=15) as client:
+            response = await client.get(f'{API_URL}/api/oauth/whoami/', headers={'Authorization': authorization})
+    except httpx2.HTTPError:
+        return False
+    return response.status_code in (401, 403)
+
+
 class RequireBearer:
-    """Reject HTTP requests that carry no bearer credential to forward."""
+    """Reject HTTP requests without a working bearer credential, telling OAuth clients where to sign in."""
 
     def __init__(self, app):
         self.app = app
@@ -254,10 +267,15 @@ class RequireBearer:
         if scope['type'] == 'http':
             authorization = dict(scope['headers']).get(b'authorization', b'')
             scheme, _, token = authorization.partition(b' ')
-            if scheme.lower() != b'bearer' or not token.strip():
+            missing = scheme.lower() != b'bearer' or not token.strip()
+            if missing or await rejected(authorization.decode('latin-1')):
+                # A 401 is what makes a client refresh its token or start signing in.
+                challenge = f'Bearer resource_metadata="{METADATA}"'
+                if not missing:
+                    challenge += ', error="invalid_token"'
                 response = JSONResponse(
-                    {'error': 'Send "Authorization: Bearer <your Mom API key>"'},
-                    status_code=401, headers={'WWW-Authenticate': 'Bearer'},
+                    {'error': 'Sign in, or send "Authorization: Bearer <your Mom API key>"'},
+                    status_code=401, headers={'WWW-Authenticate': challenge},
                 )
                 return await response(scope, receive, send)
         await self.app(scope, receive, send)

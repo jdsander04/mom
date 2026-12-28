@@ -18,6 +18,7 @@ from django.contrib import admin
 from django.urls import path, include, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from . import views
+from users import oauth
 
 urlpatterns = [
     # Admin path
@@ -26,6 +27,13 @@ urlpatterns = [
     # Media proxy - must be before other paths to catch /media/ requests
     re_path(r'^media/(?P<path>.*)$', views.media_proxy, name='media_proxy'),
     
+    # OAuth for connected apps (MCP clients), outside /api/ as they expect
+    path('oauth/register', oauth.register, name='oauth_register'),
+    path('oauth/token', oauth.token, name='oauth_token'),
+    path('.well-known/oauth-authorization-server', oauth.server_metadata),
+    path('.well-known/oauth-protected-resource', oauth.resource_metadata),
+    path('.well-known/oauth-protected-resource/mcp', oauth.resource_metadata),
+
     # Auth paths
     path('api/config/', views.config, name='config'),
     path('api/auth/signup/', views.signup, name='signup'),
