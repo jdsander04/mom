@@ -48,7 +48,7 @@ export default function ShoppingRow({ item, quantity, onQuantity, onChoose, onFo
         {product && (
           <>
             <Typography variant="body2" noWrap title={product.title} sx={{ mt: 0.5 }}>
-              {product.title || 'Saved from your link'}
+              {product.title || 'Saved product'}
             </Typography>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.75 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', border: 1, borderColor: 'divider', borderRadius: 5 }}>
