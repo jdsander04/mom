@@ -124,6 +124,7 @@ Swagger UI is served by the backend at `/api/docs/`. A Postman collection (`Mom 
 ## Optional services
 
 - **Email** (password reset messages): set `EMAIL_HOST` and the related values from `example.env`. Without it, make a link with `python manage.py reset_link <username>`.
+- **Walmart product search**: set `SERPAPI_KEY` (serpapi.com) to suggest products in Review order; `WALMART_STORE_ID` is optional. Without it, paste product links.
 - **Instacart**: closed to new applications. With an existing key, set `INSTACART_API_KEY` and `INSTACART_ENABLED=true`.
 
 ## Continuous deployment

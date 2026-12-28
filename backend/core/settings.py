@@ -184,6 +184,10 @@ SPECTACULAR_SETTINGS = {
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
 
 # Instacart closed its developer platform to new applications, so it is opt-in.
+# Product suggestions for the Walmart cart link (serpapi.com); off without a key
+SERPAPI_KEY = os.getenv('SERPAPI_KEY', '')
+WALMART_STORE_ID = os.getenv('WALMART_STORE_ID', '')
+
 INSTACART_ENABLED = os.getenv('INSTACART_ENABLED', '').lower() in ('1', 'true', 'yes')
 
 # Email. Without EMAIL_HOST nothing is sent (use `manage.py reset_link <username>`).

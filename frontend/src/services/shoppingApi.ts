@@ -2,12 +2,16 @@ import { useEffect } from 'react';
 import { send } from './send';
 import type { PantryItem, ShoppingList } from '../types/cart';
 
+export interface WalmartResult { item_id: string; name: string; price: number | null; image: string }
+
 export const shoppingApi = {
   getList: () => send<ShoppingList>('/shopping-list/'),
   setChecked: (itemIds: number[], checked: boolean) =>
     send('/shopping-list/', 'PATCH', { item_ids: itemIds, checked }),
   setWalmartProduct: (name: string, product: string) =>
     send('/shopping-list/walmart/', 'PUT', { name, product }),
+  searchWalmart: (name: string) =>
+    send<WalmartResult[]>(`/shopping-list/walmart/search/?name=${encodeURIComponent(name)}`),
   getPantry: () => send<PantryItem[]>('/pantry/'),
   addPantryItem: (name: string) => send<PantryItem>('/pantry/', 'POST', { name }),
   removePantryItem: (id: number) => send(`/pantry/${id}/`, 'DELETE'),

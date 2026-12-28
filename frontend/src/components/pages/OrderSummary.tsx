@@ -150,6 +150,7 @@ export default function OrderSummary({ open, onClose }: OrderSummaryProps) {
                         quantity={quantities[item.name] ?? 1}
                         onQuantity={(n) => setQuantities(q => ({ ...q, [item.name]: n }))}
                         onSaved={load}
+                        canSearch={config?.walmart_search ?? false}
                       />
                     </Box>
                   </ListItem>

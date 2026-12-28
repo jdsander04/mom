@@ -2,6 +2,7 @@
 from io import BytesIO
 from unittest.mock import patch
 
+import requests
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from PIL import Image
@@ -141,6 +142,23 @@ class Bugs(Base):
         save('')
         self.assertIsNone(self.client.get('/api/shopping-list/').json()['items'][0]['walmart_id'])
 
+    @override_settings(SERPAPI_KEY='test-key', WALMART_STORE_ID='')
+    def test_walmart_search(self):
+        url = '/api/shopping-list/walmart/search/?name=flour'
+        found = {'us_item_id': '10403017', 'title': 'Flour', 'thumbnail': 'https://i5.walmartimages.com/f.jpg',
+                 'primary_offer': {'offer_price': 1.97}}
+        with patch('cart.shopping.requests.get') as get:
+            get.return_value.json.return_value = {'organic_results': [found, {'title': 'no id'}]}
+            self.assertEqual(self.client.get(url).json(), [{
+                'item_id': '10403017', 'name': 'Flour', 'price': 1.97, 'image': found['thumbnail']}])
+            get.side_effect = requests.ConnectionError('https://serpapi.com/?api_key=test-key')
+            with self.assertLogs('cart.shopping') as logs:
+                response = self.client.get(url)
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn('test-key', response.content.decode() + str(logs.output))
+        with override_settings(SERPAPI_KEY=''):
+            self.assertEqual(self.client.get(url).status_code, 503)
+
     def test_saving_shopping_records_an_order(self):
         self.assertEqual(self.client.post('/api/cart/order/').status_code, 400)
         self.add_to_cart(self.make_recipe())
@@ -151,7 +169,7 @@ class Bugs(Base):
         self.client.credentials()
         self.client.force_authenticate(None)
         with override_settings(INSTACART_ENABLED=False, EMAIL_HOST=''):
-            self.assertEqual(self.client.get('/api/config/').json(), {'instacart': False, 'email': False})
+            self.assertEqual(self.client.get('/api/config/').json(), {'instacart': False, 'email': False, 'walmart_search': False})
 
     @patch.dict('os.environ', {'INSTACART_API_KEY': 'x'})
     def test_failed_instacart_call_leaves_no_order(self):

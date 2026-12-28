@@ -472,4 +472,5 @@ def media_upload(request):
 @permission_classes([AllowAny])
 @authentication_classes([])
 def config(request):
-    return Response({'instacart': settings.INSTACART_ENABLED, 'email': bool(settings.EMAIL_HOST)})
+    return Response({'instacart': settings.INSTACART_ENABLED, 'email': bool(settings.EMAIL_HOST),
+                     'walmart_search': bool(settings.SERPAPI_KEY)})

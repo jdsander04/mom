@@ -1,6 +1,9 @@
 """Shopping list and pantry endpoints."""
+import logging
 import re
 
+import requests
+from django.conf import settings
 from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, permission_classes
@@ -11,6 +14,8 @@ from core.error_handlers import APIError, ErrorCodes, handle_not_found_error
 from users.household import data_user
 from .merge import merge, name_key
 from .models import Cart, PantryItem, WalmartProduct
+
+logger = logging.getLogger(__name__)
 
 # A bare item id, or a walmart.com product page address, which ends in it
 WALMART_PRODUCT = re.compile(r'(?:(?:https?://)?(?:www\.|business\.)?walmart\.com/ip/(?:[^/?#\s]+/)?)?(\d{5,20})/?(?:[?#]\S*)?')
@@ -118,3 +123,36 @@ def pantry_item(request, item_id):
 	if not PantryItem.objects.filter(id=item_id, user=data_user(request.user)).delete()[0]:
 		return handle_not_found_error('Pantry item', item_id).to_response()
 	return Response(status=204)
+
+
+@extend_schema(methods=['GET'], responses={200: {'description': 'Walmart products matching ?name='}})
+@extend_schema(tags=['Cart'])
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def walmart_search(request):
+	name = ' '.join(request.query_params.get('name', '').split())
+	if not name or len(name) > 255:
+		return _invalid('name is required, at most 255 characters.')
+	if not settings.SERPAPI_KEY:
+		return APIError(error_code=ErrorCodes.EXTERNAL_SERVICE_UNAVAILABLE,
+			message='Product search is not set up on this server.', status_code=503).to_response()
+	params = {'engine': 'walmart', 'query': name, 'api_key': settings.SERPAPI_KEY}
+	if settings.WALMART_STORE_ID:
+		params['store_id'] = settings.WALMART_STORE_ID
+	try:
+		response = requests.get('https://serpapi.com/search.json', params=params, timeout=30)
+		response.raise_for_status()
+		results = response.json().get('organic_results') or []
+	except (requests.RequestException, ValueError) as error:
+		# The exception text holds the request URL, and with it the key: log only its type and status.
+		status = getattr(getattr(error, 'response', None), 'status_code', None)
+		logger.warning('Walmart search failed: %s %s', type(error).__name__, status)
+		return APIError(error_code=ErrorCodes.EXTERNAL_SERVICE_ERROR, status_code=502,
+			message='This month\'s searches are used up.' if status == 429 else 'Product search failed. Try again.').to_response()
+	products = [{
+		'item_id': str(r['us_item_id']),
+		'name': r.get('title') or '',
+		'price': (r.get('primary_offer') or {}).get('offer_price'),
+		'image': r.get('thumbnail') or '',
+	} for r in results if str(r.get('us_item_id', '')).isdigit()]
+	return Response(products[:5])
