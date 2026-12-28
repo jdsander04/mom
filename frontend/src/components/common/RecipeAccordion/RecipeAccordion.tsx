@@ -26,6 +26,15 @@ interface RecipeAccordionProps {
   onEdit: (id: number) => void;
 }
 
+// Snapshots are cropped from the top rather than stretched as a card changes shape.
+const transitionStyles = {
+  '::view-transition-group(*)': { animationDuration: '0.38s', animationTimingFunction: 'cubic-bezier(0.2, 0, 0, 1)' },
+  '::view-transition-group(*.recipe-card)': { borderRadius: 12 },
+  '::view-transition-image-pair(*.recipe-card)': { overflow: 'clip', borderRadius: 12 },
+  '::view-transition-old(*.recipe-card), ::view-transition-new(*.recipe-card)': { height: '100%', objectFit: 'cover', objectPosition: 'top' },
+  '::view-transition-old(*.recipe-image), ::view-transition-new(*.recipe-image)': { height: '100%', objectFit: 'cover' },
+} as const;
+
 const clampServings = (value: number) => Math.min(3, Math.max(1, Math.round(value)));
 
 const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpdate, onDeleted, onEdit }: RecipeAccordionProps) => {
@@ -46,14 +55,38 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
   // In the grid a closed recipe is a photo card; opened, it takes the whole row.
   const grid = variant === 'expanded';
   const tile = grid && !open;
+  const animates = grid && 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // The thumbnail and the large photo share a transition name, so one grows into the other.
-  const morphs = variant === 'expanded' && !!recipe.image_url && 'startViewTransition' in document
-    && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const morphs = animates && !!recipe.image_url;
   const imageName = morphs ? `recipe-image-${recipe.id}` : undefined;
+  // The grid row the card was in when opened, so it grows there instead of dropping below its neighbours.
+  const [row, setRow] = useState<number>();
 
   const toggleOpen = () => {
-    if (!morphs) return setOpen(!open);
-    document.startViewTransition(() => flushSync(() => setOpen(!open)));
+    const card = cardRef.current;
+    if (!grid || !card?.parentElement) return setOpen(!open);
+    const cards = Array.from(card.parentElement.children) as HTMLElement[];
+    const nextRow = open ? undefined : new Set(cards.map((c) => c.offsetTop).filter((top) => top < card.offsetTop)).size + 1;
+    const change = () => {
+      setRow(nextRow);
+      setOpen(!open);
+    };
+    if (!animates) return change();
+    // Name the cards near the screen only for this change, so each one slides to its new place.
+    const named = cards.filter((c) => {
+      const box = c.getBoundingClientRect();
+      return box.bottom > -window.innerHeight / 2 && box.top < window.innerHeight * 1.5;
+    });
+    named.forEach((c, i) => {
+      c.style.viewTransitionName = `recipe-card-${i}`;
+      c.style.setProperty('view-transition-class', 'recipe-card');
+    });
+    document.startViewTransition(() => flushSync(change)).finished.finally(() => {
+      named.forEach((c) => {
+        c.style.viewTransitionName = '';
+        c.style.removeProperty('view-transition-class');
+      });
+    });
   };
 
   useEffect(() => {
@@ -130,7 +163,11 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
   ].filter(Boolean).join(' · ');
 
   return (
-    <Card ref={cardRef} sx={{ gridColumn: grid && open ? '1 / -1' : undefined, display: 'flex', flexDirection: 'column' }}>
+    <Card ref={cardRef} sx={{
+      gridColumn: grid && open ? '1 / -1' : undefined, gridRow: grid && open ? row : undefined, display: 'flex', flexDirection: 'column',
+      // The open recipe stands out from the closed ones around it.
+      ...(open && { borderColor: 'primary.light', boxShadow: '0 0 0 2px rgba(76,175,80,0.55), 0 8px 28px rgba(46,125,50,0.28)' }),
+    }}>
       <Box sx={tile
         ? { display: 'flex', flexDirection: 'column', flex: 1 }
         : { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, pr: 1 }}>
@@ -199,12 +236,10 @@ const RecipeAccordion = ({ recipe, variant = 'list', initialOpen = false, onUpda
         <MenuItem onClick={fromMenu(() => setConfirmDelete(true))}>Delete recipe</MenuItem>
       </Menu>
 
-      {morphs && (
-        <GlobalStyles styles={{ '::view-transition-old(*.recipe-image), ::view-transition-new(*.recipe-image)': { height: '100%', objectFit: 'cover' } }} />
-      )}
+      {animates && <GlobalStyles styles={transitionStyles} />}
 
       {/* The view transition animates the change itself, so the panel must not also slide. */}
-      <Collapse in={open} id={panelId} unmountOnExit timeout={morphs ? 0 : 'auto'}>
+      <Collapse in={open} id={panelId} unmountOnExit timeout={animates ? 0 : 'auto'}>
         <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider', display: 'flex', flexDirection: 'column', gap: 2 }}>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
             <Button variant="contained" startIcon={<OutdoorGrill />} onClick={() => setCooking(true)}>Start cooking</Button>
