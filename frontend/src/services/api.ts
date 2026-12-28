@@ -204,6 +204,10 @@ class ApiService {
     return { data: await request<T>(url, 'PUT', data) };
   }
 
+  async delete<T = unknown>(url: string): Promise<{ data: T }> {
+    return { data: await request<T>(url, 'DELETE') };
+  }
+
   getOrderHistory(): Promise<Record<string, unknown>[]> {
     return request('/cart/order-history/');
   }

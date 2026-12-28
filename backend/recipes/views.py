@@ -196,7 +196,8 @@ def _create_from_url(request):
             description='Recipe extraction in progress. Please wait.',
             source_url=url,
         )
-        process_llm_recipe_extraction.delay(recipe_id=recipe.id, url=url, user_id=recipe.user_id)
+        process_llm_recipe_extraction.delay(recipe_id=recipe.id, url=url, user_id=recipe.user_id,
+                                                llm_user_id=request.user.id)
         return _processing_response(request, recipe)
 
     ingredients, steps, nutrients = extracted_contents(data)
@@ -251,7 +252,8 @@ def _create_from_file(request):
         description='Recipe OCR extraction in progress. Please wait.',
         image_url=image_url,
     )
-    process_ocr_recipe_extraction.delay(recipe_id=recipe.id, image_path=saved_path, user_id=recipe.user_id)
+    process_ocr_recipe_extraction.delay(recipe_id=recipe.id, image_path=saved_path, user_id=recipe.user_id,
+                                        llm_user_id=request.user.id)
     return _processing_response(request, recipe)
 
 

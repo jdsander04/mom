@@ -75,7 +75,7 @@ def _retry_or_give_up(task, exc, recipe_id, user_id):
 
 
 @shared_task(bind=True, max_retries=3)
-def process_llm_recipe_extraction(self, recipe_id, url, user_id):
+def process_llm_recipe_extraction(self, recipe_id, url, user_id, llm_user_id=None):
     """Extract a recipe from a URL with the LLM and fill in the placeholder recipe."""
     try:
         recipe = Recipe.objects.filter(id=recipe_id, user_id=user_id).first()
@@ -84,14 +84,14 @@ def process_llm_recipe_extraction(self, recipe_id, url, user_id):
             return None
 
         text = _get_text_from_website(url)
-        data = _get_recipe_from_llm(text) if text else None
+        data = _get_recipe_from_llm(text, llm_user_id) if text else None
         return _apply_extraction(recipe, data, url)
     except Exception as e:
         return _retry_or_give_up(self, e, recipe_id, user_id)
 
 
 @shared_task(bind=True, max_retries=3)
-def process_ocr_recipe_extraction(self, recipe_id, image_path, user_id):
+def process_ocr_recipe_extraction(self, recipe_id, image_path, user_id, llm_user_id=None):
     """Extract a recipe from an uploaded image and fill in the placeholder recipe."""
     try:
         recipe = Recipe.objects.filter(id=recipe_id, user_id=user_id).first()
@@ -103,7 +103,7 @@ def process_ocr_recipe_extraction(self, recipe_id, image_path, user_id):
             image_base64 = base64.b64encode(file_obj.read()).decode('utf-8')
         image_format = image_path.split('.')[-1].lower() if '.' in image_path else 'png'
 
-        data = _get_recipe_from_image(image_base64, image_format)
+        data = _get_recipe_from_image(image_base64, image_format, llm_user_id)
         # The placeholder already has the uploaded image; don't let the model replace it
         data.pop('image', None)
         return _apply_extraction(recipe, data, image_path)

@@ -17,6 +17,7 @@ from openai import OpenAI
 from recipe_scrapers import HEADERS as SCRAPER_HEADERS, scrape_html
 
 from cart.services import add_ingredients_to_cart
+from users import chatgpt
 from .models import Ingredient, Nutrient, Step
 
 # Configure logging
@@ -396,9 +397,9 @@ def _get_openai_client():
     return OpenAI(api_key=api_key)
 
 
-def _parse_llm_response(response, default_title: str) -> dict:
-    """Turn a chat completion into a recipe dict. Raises ValueError on bad output."""
-    content = (response.choices[0].message.content or '').strip().lstrip('\ufeff')
+def _parse_llm_response(content: str, default_title: str) -> dict:
+    """Turn the model's reply into a recipe dict. Raises ValueError on bad output."""
+    content = content.strip().lstrip('\ufeff')
     if not content:
         raise ValueError("Empty response from OpenAI")
 
@@ -460,42 +461,54 @@ _SYSTEM_PROMPT = (
 )
 
 
-def _extract_recipe(user_content, default_title: str, timeout: int) -> dict:
+def _extract_recipe(user_content, default_title: str, timeout: int, user_id=None) -> dict:
+    schema = {"name": "recipe", "strict": True, "schema": _RECIPE_SCHEMA}
+    # The user's ChatGPT plan if they signed in, otherwise (or if that fails) the server's API key.
+    if user_id:
+        try:
+            content = chatgpt.complete(user_id, RECIPE_MODEL, _SYSTEM_PROMPT, user_content, schema, timeout)
+            if content is not None:
+                result = _parse_llm_response(content, default_title)
+                chatgpt.note_result(user_id)
+                return result
+        except (chatgpt.ChatGPTError, ValueError) as error:
+            logger.warning(f"ChatGPT plan extraction failed, using the API key: {error}")
+            chatgpt.note_result(user_id, str(error))
     response = _get_openai_client().chat.completions.create(
         model=RECIPE_MODEL,
         messages=[
             {"role": "system", "content": _SYSTEM_PROMPT},
             {"role": "user", "content": user_content},
         ],
-        response_format={"type": "json_schema", "json_schema": {"name": "recipe", "strict": True, "schema": _RECIPE_SCHEMA}},
+        response_format={"type": "json_schema", "json_schema": schema},
         # includes reasoning tokens, so leave headroom for long recipes
         max_completion_tokens=8000,
         # not a named argument in the pinned client version
         extra_body={"reasoning_effort": "low"},
         timeout=timeout,
     )
-    return _parse_llm_response(response, default_title)
+    return _parse_llm_response((response.choices[0].message.content or ''), default_title)
 
 
-def _get_recipe_from_llm(text: str) -> dict:
+def _get_recipe_from_llm(text: str, user_id=None) -> dict:
     """Uses OpenAI to extract structured recipe data from raw text."""
     if not text or len(text.strip()) < 10:
         return {"is_recipe": False, "reason": "Insufficient content for a recipe"}
 
     try:
-        return _extract_recipe(f"Extract the recipe from this text:\n\n{text[:5000]}", 'Recipe from URL', 60)
+        return _extract_recipe(f"Extract the recipe from this text:\n\n{text[:5000]}", 'Recipe from URL', 60, user_id)
     except Exception as e:
         logger.error(f"LLM extraction failed: {e}")
         return {"is_recipe": False, "reason": "LLM error"}
 
 
-def _get_recipe_from_image(image_base64: str, image_format: str = "png") -> dict:
+def _get_recipe_from_image(image_base64: str, image_format: str = "png", user_id=None) -> dict:
     """Uses OpenAI Vision to extract structured recipe data from a base64-encoded image."""
     try:
         return _extract_recipe([
             {"type": "text", "text": "Extract the recipe from this image."},
             {"type": "image_url", "image_url": {"url": f"data:image/{image_format};base64,{image_base64}", "detail": "high"}},
-        ], 'Recipe from Image', 90)
+        ], 'Recipe from Image', 90, user_id)
     except Exception as e:
         logger.error(f"OCR extraction failed: {e}")
         return {"is_recipe": False, "reason": "OCR error"}

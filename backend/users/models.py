@@ -58,3 +58,18 @@ class ApiKey(models.Model):
     def create(cls, user, name):
         key = API_KEY_PREFIX + secrets.token_urlsafe(32)
         return cls.objects.create(user=user, name=name, key_hash=cls.hash(key)), key
+
+
+class ChatGPTAccount(models.Model):
+	"""A person's Sign in with ChatGPT. Tokens are stored encrypted (users/chatgpt.py)."""
+	user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+	client_id = models.CharField(max_length=200, blank=True, default='')
+	email = models.CharField(max_length=254, blank=True, default='')
+	access_token = models.TextField(blank=True, default='')
+	refresh_token = models.TextField(blank=True, default='')
+	expires_at = models.DateTimeField(null=True, blank=True)
+	last_error = models.CharField(max_length=300, blank=True, default='')
+	# Only during a sign-in
+	state = models.CharField(max_length=64, blank=True, default='')
+	nonce = models.CharField(max_length=64, blank=True, default='')
+	verifier = models.TextField(blank=True, default='')

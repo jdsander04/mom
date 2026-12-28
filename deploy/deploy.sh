@@ -6,6 +6,11 @@ cd "$(dirname "$0")/.."
 ENV_FILE=${MOM_ENV_FILE:-$HOME/.config/mom/backend.env}
 BACKUPS=${MOM_BACKUP_DIR:-$HOME/mom-backups}
 [ -f "$ENV_FILE" ] || { echo "Missing $ENV_FILE (copy example.env and fill it in)"; exit 1; }
+# Without its own key Django falls back to the one in this public repository.
+if ! grep -q '^SECRET_KEY=.' "$ENV_FILE"; then
+  printf '\nSECRET_KEY=%s\n' "$(head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> "$ENV_FILE"
+  echo "Added a SECRET_KEY to $ENV_FILE"
+fi
 install -m 600 "$ENV_FILE" backend/.env
 
 # -p mom keeps the same volumes (and data) whatever directory the checkout is in.

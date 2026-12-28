@@ -1,5 +1,5 @@
 from django.urls import path
-from . import account, household
+from . import account, chatgpt, household
 from .views import ProfileImageView, ProfileImageFileView
 
 urlpatterns = [
@@ -8,6 +8,9 @@ urlpatterns = [
     path('household/join/', household.household_join, name='household_join'),
     path('household/leave/', household.household_leave, name='household_leave'),
     path('household/members/<int:user_id>/', household.household_member, name='household_member'),
+    path('chatgpt/', chatgpt.account_view, name='chatgpt'),
+    path('chatgpt/start/', chatgpt.start_view, name='chatgpt_start'),
+    path('chatgpt/finish/', chatgpt.finish_view, name='chatgpt_finish'),
     path('api-keys/', account.api_keys, name='api_keys'),
     path('api-keys/<int:key_id>/', account.api_key_detail, name='api_key_detail'),
     path('auth/password-reset/', account.password_reset, name='password_reset'),
